@@ -12,6 +12,8 @@ import tempfile
 import uuid
 from urllib.parse import parse_qs, urlsplit
 
+QUEUE_RESPONSE_TIMEOUT_SECONDS = 5.0
+
 
 def inspect_snapshot(path, root, now, max_age):
     try:
@@ -106,7 +108,7 @@ def inspect_queue(url):
     if not valid:
         return {"reason": "invalid_queue_binding"}
 
-    failure = _discovery_failure(url, configured=True, timeout=1.5)
+    failure = _discovery_failure(url, configured=True, timeout=QUEUE_RESPONSE_TIMEOUT_SECONDS)
     status, reason = failure if failure else (200, "queue_ready")
     return {"queue": query["queue"][0], "state": query["state"][0], "http_status": status, "reason": reason}
 

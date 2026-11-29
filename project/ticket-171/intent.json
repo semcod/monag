@@ -1,0 +1,25 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-171",
+  "summary": "Use a bounded response window for Planfile readiness facts",
+  "workstream": "infrastructure",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-171/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "infra/systemd/check-continuation-snapshot.py",
+    "infra/systemd/test_continuation_snapshot_check.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}
