@@ -8,8 +8,27 @@ import sys
 import pytest
 
 SCRIPT = Path(__file__).with_name("check-continuation-snapshot.py")
-inspect_snapshot = runpy.run_path(str(SCRIPT))["inspect_snapshot"]
+CHECKS = runpy.run_path(str(SCRIPT))
+inspect_snapshot = CHECKS["inspect_snapshot"]
+inspect_queue = CHECKS["inspect_queue"]
 NOW = datetime(2026, 11, 24, 21, 0, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize(("status", "payload", "reason"), [
+    (503, {"detail": "ticket_index_stale"}, "ticket_index_stale"),
+    (200, {"schema": "planfile.ticket-discovery/v1", "tickets": [],
+           "scope": {"mode": "queue", "queue": "coding-agent", "state": "ready"}}, "queue_ready"),
+])
+def test_queue_readiness_preserves_delayed_response(monkeypatch, status, payload, reason):
+    from monag import autonomy_probes
+
+    def delayed_probe(url, timeout):
+        return (status, payload) if timeout >= 4.5 else (None, None)
+
+    monkeypatch.setattr(autonomy_probes, "_http_probe", delayed_probe)
+    result = inspect_queue("http://127.0.0.1:18769/tickets/discovery?mode=queue&queue=coding-agent&state=ready")
+
+    assert result == {"queue": "coding-agent", "state": "ready", "http_status": status, "reason": reason}
 
 
 @pytest.mark.parametrize(("change", "expected"), [
