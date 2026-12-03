@@ -73,7 +73,8 @@
           "pyproject.toml",
           "VERSION",
           "src/monag/__init__.py",
-          ".gitattributes"
+          ".gitattributes",
+          "deployment.json"
         ]
       },
       "infrastructure": {

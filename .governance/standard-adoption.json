@@ -49,7 +49,7 @@
       "artifacts": [
         {
           "target": ".governance/manifest.json",
-          "sha256": "47f6970df1ed46c58e1ccf3ef94b90a018ad72b2661e49f27d3f9a3c7bc40736"
+          "sha256": "e4c5d24c0283ddbd4d639c8bd1d4f6affc25068af3b9699afeae7d8d5ec47c4c"
         },
         {
           "target": ".governance/standard-packs.json",
@@ -108,7 +108,7 @@
       "artifacts": [
         {
           "target": ".governance/manifest.json",
-          "sha256": "47f6970df1ed46c58e1ccf3ef94b90a018ad72b2661e49f27d3f9a3c7bc40736"
+          "sha256": "e4c5d24c0283ddbd4d639c8bd1d4f6affc25068af3b9699afeae7d8d5ec47c4c"
         },
         {
           "target": ".governance/standard-packs.json",
@@ -152,7 +152,7 @@
       "artifacts": [
         {
           "target": ".governance/manifest.json",
-          "sha256": "47f6970df1ed46c58e1ccf3ef94b90a018ad72b2661e49f27d3f9a3c7bc40736"
+          "sha256": "e4c5d24c0283ddbd4d639c8bd1d4f6affc25068af3b9699afeae7d8d5ec47c4c"
         },
         {
           "target": ".governance/standard-packs.json",
@@ -196,7 +196,7 @@
       "artifacts": [
         {
           "target": ".governance/manifest.json",
-          "sha256": "47f6970df1ed46c58e1ccf3ef94b90a018ad72b2661e49f27d3f9a3c7bc40736"
+          "sha256": "e4c5d24c0283ddbd4d639c8bd1d4f6affc25068af3b9699afeae7d8d5ec47c4c"
         },
         {
           "target": ".governance/standard-packs.json",
@@ -235,7 +235,7 @@
       "artifacts": [
         {
           "target": ".governance/manifest.json",
-          "sha256": "47f6970df1ed46c58e1ccf3ef94b90a018ad72b2661e49f27d3f9a3c7bc40736"
+          "sha256": "e4c5d24c0283ddbd4d639c8bd1d4f6affc25068af3b9699afeae7d8d5ec47c4c"
         },
         {
           "target": ".governance/standard-packs.json",
@@ -279,7 +279,7 @@
       "artifacts": [
         {
           "target": ".governance/manifest.json",
-          "sha256": "47f6970df1ed46c58e1ccf3ef94b90a018ad72b2661e49f27d3f9a3c7bc40736"
+          "sha256": "e4c5d24c0283ddbd4d639c8bd1d4f6affc25068af3b9699afeae7d8d5ec47c4c"
         },
         {
           "target": ".governance/standard-packs.json",
