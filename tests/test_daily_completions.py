@@ -50,7 +50,9 @@ def test_daily_report_deduplicates_within_repo_and_preserves_finish(layout, mode
     if mode == "summary":
         assert data["queued"] == 1
         assert data["estimated_minutes"] == 2
-    assert report["github"]["merged_prs_count"] == 0
+    # GitHub is disabled here: the PR counts are not measured and must not read as `0`.
+    assert report["github"]["merged_prs_count"] is None
+    assert report["github"]["merged_prs_status"] == "disabled"
 
 
 @pytest.mark.parametrize("cache", ["{", json.dumps({"yaml_mtime_ns": 1, "data": {"sprint": {"tickets": {}}}})])

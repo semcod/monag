@@ -17,6 +17,13 @@ from typing import Any, Dict, List, Optional
 
 SCHEMA = "monag.summary/v1"
 
+# `gh search prs` caps a single query at 1000 results. A lower page limit turns
+# a 24h total into a floor that reads like an exact count.
+GITHUB_SEARCH_LIMIT = 1000
+# A 1000-result search pages through the API; the 15s default is too short, and
+# a failed or timed-out query must not look like an empty window.
+GITHUB_SEARCH_TIMEOUT = 60
+
 
 from functools import lru_cache
 
@@ -92,12 +99,105 @@ def _completion_time(row: dict, archived: Optional[dict], day: date) -> tuple[Op
     return None, "", ""
 
 
+def _normalize_origin(url: str) -> str:
+    """Reduce HTTPS, SSH and SCP-like origin URLs to `host/owner/repository`."""
+    value = url.strip().rstrip("/")
+    if value.endswith(".git"):
+        value = value[:-4]
+    if value.startswith("git@"):
+        value = value[len("git@"):].replace(":", "/", 1)
+    for prefix in ("https://", "http://", "ssh://", "git://"):
+        if value.startswith(prefix):
+            value = value[len(prefix):]
+            break
+    host, _, path = value.partition("/")
+    if "@" in host:
+        host = host.split("@", 1)[1]
+    return f"{host.lower()}/{path}".rstrip("/")
+
+
+def _origin_url(repo: Path) -> str:
+    """Read the `origin` URL of a checkout or linked worktree without invoking Git."""
+    git_dir = repo / ".git"
+    config_path = git_dir / "config"
+    if git_dir.is_file():
+        try:
+            pointer = git_dir.read_text(encoding="utf-8").strip()
+        except OSError:
+            return ""
+        if not pointer.startswith("gitdir:"):
+            return ""
+        worktree_dir = Path(pointer.split(":", 1)[1].strip())
+        if not worktree_dir.is_absolute():
+            worktree_dir = repo / worktree_dir
+        config_path = worktree_dir / "config"
+        if not config_path.is_file():
+            try:
+                common = (worktree_dir / "commondir").read_text(encoding="utf-8").strip()
+            except OSError:
+                return ""
+            common_dir = Path(common)
+            if not common_dir.is_absolute():
+                common_dir = worktree_dir / common_dir
+            config_path = common_dir / "config"
+    try:
+        text = config_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    section = ""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].strip().lower()
+            continue
+        if section == 'remote "origin"' and line.lower().startswith("url"):
+            _, _, value = line.partition("=")
+            return value.strip()
+    return ""
+
+
+def _repo_identity(repo: Path) -> str:
+    """Identify a repository by origin so duplicate checkouts share one identity.
+
+    Unrelated repositories that merely share a directory name keep distinct
+    identities, and a checkout without a readable origin falls back to its path.
+    """
+    url = _origin_url(repo)
+    return f"origin:{_normalize_origin(url)}" if url else f"path:{repo}"
+
+
+def _collapse_duplicate_completions(rows: List[Dict[str, Any]]) -> tuple[List[Dict[str, Any]], int]:
+    """Collapse one finished ticket observed in several checkouts of one repository.
+
+    Duplicate local checkouts report the same Planfile record, so counting each
+    checkout inflates the delta. The first observation is kept and the remaining
+    checkout paths are recorded as evidence. Tickets of different repositories
+    are never merged, even when id, title and finish stamp coincide.
+    """
+    seen: Dict[tuple, Dict[str, Any]] = {}
+    collapsed = 0
+    for row in rows:
+        identity = row.pop("_repo_identity", None) or row.get("repo")
+        key = (identity, row.get("id"))
+        first = seen.get(key)
+        if first is None:
+            seen[key] = row
+            continue
+        collapsed += 1
+        others = first.setdefault("duplicate_checkouts", [])
+        repo = row.get("repo")
+        if repo and repo != first.get("repo") and repo not in others:
+            others.append(repo)
+    return list(seen.values()), collapsed
+
+
 def gather_planfile_daily(root: Path, target_date: Optional[date] = None, depth: int = 2) -> Dict[str, Any]:
     """Count distinct terminal tickets on the UTC report day and list the current queue."""
     day = target_date or datetime.now(timezone.utc).date()
     completed = []
     queued = []
     unknown = 0
+    identities: Dict[Path, str] = {}
     for directory in _discover_sprint_dirs(root, depth):
         repo = directory.parent.parent
         repo_name = str(repo.relative_to(root)) if repo != root else root.name
@@ -112,7 +212,15 @@ def gather_planfile_daily(root: Path, target_date: Optional[date] = None, depth:
                 if finished_day is None:
                     unknown += 1
                 elif finished_day == day:
-                    completed.append({**item, "finished_at": stamp, "finished_at_source": source})
+                    identity = identities.get(repo)
+                    if identity is None:
+                        identity = identities[repo] = _repo_identity(repo)
+                    completed.append({
+                        **item,
+                        "finished_at": stamp,
+                        "finished_at_source": source,
+                        "_repo_identity": identity,
+                    })
             elif tid in current and status in ("todo", "open", "in_progress", "planned"):
                 seconds = row.get("estimated_duration_seconds")
                 try:
@@ -120,9 +228,11 @@ def gather_planfile_daily(root: Path, target_date: Optional[date] = None, depth:
                 except (TypeError, ValueError, OverflowError):
                     minutes = 5
                 queued.append({**item, "priority": row.get("priority", "normal"), "estimated_minutes": minutes})
+    completed, duplicates_collapsed = _collapse_duplicate_completions(completed)
     return {
         "date": day.isoformat(),
         "completed_count": len(completed),
+        "duplicates_collapsed": duplicates_collapsed,
         "unknown_completion_time_count": unknown,
         "queued_count": len(queued),
         "total_estimated_minutes": sum(row["estimated_minutes"] for row in queued),
@@ -131,14 +241,53 @@ def gather_planfile_daily(root: Path, target_date: Optional[date] = None, depth:
     }
 
 
-def _labeled_count(value: int, source: str, scope: str, filter_expr: str) -> Dict[str, Any]:
-    """Attach explicit source, scope, and filter provenance to a reported count."""
-    return {
-        "value": int(value),
+def _completed_filter(day_str: str) -> str:
+    """Filter label for distinct finished tickets across duplicate checkouts."""
+    return (
+        "distinct repository origin + ticket id across duplicate checkouts, "
+        f"status in {{done,completed}}, UTC finish date=={day_str} (updated_at fallback)"
+    )
+
+
+def _pr_filter(expr: str, truncated: Any) -> str:
+    """Disclose the search page limit so a capped total never reads as exact."""
+    limit = GITHUB_SEARCH_LIMIT
+    suffix = f"(limit<={limit}, truncated>={limit})" if truncated else f"(limit<={limit})"
+    return f"{expr} {suffix}"
+
+
+def _pr_count(pr_summary: Dict[str, Any], key: str) -> Optional[int]:
+    """Return a PR count only when its query was observed; never an unobserved query as `0`."""
+    status_key = f"{key[: -len('_count')]}_status" if key.endswith("_count") else f"{key}_status"
+    if pr_summary.get(status_key, "observed") != "observed":
+        return None
+    value = pr_summary.get(key)
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def _labeled_count(
+    value: Optional[int],
+    source: str,
+    scope: str,
+    filter_expr: str,
+    status: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Attach explicit source, scope, filter and observation status to a reported count.
+
+    `value` stays `None` when the underlying query was not observed, so an
+    unavailable count never reads as `0`.
+    """
+    label: Dict[str, Any] = {
+        "value": None if value is None else int(value),
         "source": source,
         "scope": scope,
         "filter": filter_expr,
     }
+    if status is not None:
+        label["status"] = status
+    return label
 
 
 def _discover_sprint_dirs(root: Path, depth: int = 2) -> List[Path]:
@@ -254,6 +403,7 @@ def _scan_agent_runs_window(
     completed = 0
     failed = 0
     running = 0
+    records_seen = 0
     samples: List[Dict[str, Any]] = []
 
     if tasks_dir.is_dir():
@@ -263,6 +413,7 @@ def _scan_agent_runs_window(
             root_resolved = root
 
         for tf in sorted(tasks_dir.glob("*.json")):
+            records_seen += 1
             try:
                 row = json.loads(tf.read_text(encoding="utf-8"))
             except (OSError, ValueError):
@@ -299,8 +450,15 @@ def _scan_agent_runs_window(
             })
 
     samples.sort(key=lambda item: item["updated"], reverse=True)
+    if not tasks_dir.is_dir():
+        telemetry_status = "missing"
+    elif records_seen == 0:
+        telemetry_status = "empty"
+    else:
+        telemetry_status = "observed"
     return {
         "state_tasks_dir": str(tasks_dir),
+        "telemetry_status": telemetry_status,
         "completed_runs_count": completed,
         "failed_runs_count": failed,
         "running_runs_count": running,
@@ -388,79 +546,92 @@ def query_github_pr_metrics(
         "opened_prs": [],
     }
 
+    result.update({
+        "open_prs_status": "unavailable",
+        "merged_prs_status": "unavailable",
+        "opened_prs_status": "unavailable",
+    })
+
     gh_bin = shutil.which("gh")
     if not gh_bin:
         return result
 
-    try:
-        # 1. Open PRs (current queue snapshot)
-        proc_open = subprocess.run(
-            [gh_bin, "search", "prs", "--author", "@me", "--state", "open",
-             "--json", "number,title,repository,url", "--limit", "50"],
-            capture_output=True, text=True, timeout=timeout
-        )
-        if proc_open.returncode == 0 and proc_open.stdout.strip():
-            raw_open = json.loads(proc_open.stdout)
-            result["open_prs_count"] = len(raw_open)
-            result["open_prs_truncated"] = len(raw_open) >= 50
-            result["open_prs"] = [
-                {
-                    "repo": p.get("repository", {}).get("nameWithOwner", ""),
-                    "number": p.get("number"),
-                    "title": p.get("title"),
-                    "url": p.get("url"),
-                }
-                for p in raw_open
-            ]
-    except Exception:
-        pass
+    def _search(argv: List[str], limit_seconds: int) -> tuple[str, List[Dict[str, Any]]]:
+        """Run one `gh search prs` query; a failed query is never an empty result."""
+        try:
+            proc = subprocess.run(argv, capture_output=True, text=True, timeout=limit_seconds)
+        except Exception:
+            return "failed", []
+        if proc.returncode != 0 or not proc.stdout.strip():
+            return "failed", []
+        try:
+            payload = json.loads(proc.stdout)
+        except ValueError:
+            return "failed", []
+        if not isinstance(payload, list):
+            return "failed", []
+        return "observed", payload
 
-    try:
-        # 2. Merged PRs in window (>= target_date)
-        proc_merged = subprocess.run(
-            [gh_bin, "search", "prs", "--author", "@me", "--state", "closed", "--merged",
-             "--merged-at", f">={today_str}", "--json", "number,title,repository,url", "--limit", "100"],
-            capture_output=True, text=True, timeout=timeout
-        )
-        if proc_merged.returncode == 0 and proc_merged.stdout.strip():
-            raw_merged = json.loads(proc_merged.stdout)
-            result["merged_prs_count"] = len(raw_merged)
-            result["merged_prs_truncated"] = len(raw_merged) >= 100
-            result["merged_prs"] = [
-                {
-                    "repo": p.get("repository", {}).get("nameWithOwner", ""),
-                    "number": p.get("number"),
-                    "title": p.get("title"),
-                    "url": p.get("url"),
-                }
-                for p in raw_merged
-            ]
-    except Exception:
-        pass
+    # 1. Open PRs (current queue snapshot)
+    status, raw_open = _search(
+        [gh_bin, "search", "prs", "--author", "@me", "--state", "open",
+         "--json", "number,title,repository,url", "--limit", "50"],
+        timeout,
+    )
+    result["open_prs_status"] = status
+    if status == "observed":
+        result["open_prs_count"] = len(raw_open)
+        result["open_prs_truncated"] = len(raw_open) >= 50
+        result["open_prs"] = [
+            {
+                "repo": p.get("repository", {}).get("nameWithOwner", ""),
+                "number": p.get("number"),
+                "title": p.get("title"),
+                "url": p.get("url"),
+            }
+            for p in raw_open
+        ]
 
-    try:
-        # 3. Newly opened PRs in window (>= target_date)
-        proc_opened = subprocess.run(
-            [gh_bin, "search", "prs", "--author", "@me",
-             "--created", f">={today_str}", "--json", "number,title,repository,url,state", "--limit", "100"],
-            capture_output=True, text=True, timeout=timeout
-        )
-        if proc_opened.returncode == 0 and proc_opened.stdout.strip():
-            raw_opened = json.loads(proc_opened.stdout)
-            result["opened_prs_count"] = len(raw_opened)
-            result["opened_prs_truncated"] = len(raw_opened) >= 100
-            result["opened_prs"] = [
-                {
-                    "repo": p.get("repository", {}).get("nameWithOwner", ""),
-                    "number": p.get("number"),
-                    "title": p.get("title"),
-                    "state": p.get("state"),
-                    "url": p.get("url"),
-                }
-                for p in raw_opened
-            ]
-    except Exception:
-        pass
+    # 2. Merged PRs in window (>= target_date)
+    status, raw_merged = _search(
+        [gh_bin, "search", "prs", "--author", "@me", "--state", "closed", "--merged",
+         "--merged-at", f">={today_str}", "--json", "number,title,repository,url", "--limit", str(GITHUB_SEARCH_LIMIT)],
+        max(timeout, GITHUB_SEARCH_TIMEOUT),
+    )
+    result["merged_prs_status"] = status
+    if status == "observed":
+        result["merged_prs_count"] = len(raw_merged)
+        result["merged_prs_truncated"] = len(raw_merged) >= GITHUB_SEARCH_LIMIT
+        result["merged_prs"] = [
+            {
+                "repo": p.get("repository", {}).get("nameWithOwner", ""),
+                "number": p.get("number"),
+                "title": p.get("title"),
+                "url": p.get("url"),
+            }
+            for p in raw_merged
+        ]
+
+    # 3. Newly opened PRs in window (>= target_date)
+    status, raw_opened = _search(
+        [gh_bin, "search", "prs", "--author", "@me",
+         "--created", f">={today_str}", "--json", "number,title,repository,url,state", "--limit", str(GITHUB_SEARCH_LIMIT)],
+        max(timeout, GITHUB_SEARCH_TIMEOUT),
+    )
+    result["opened_prs_status"] = status
+    if status == "observed":
+        result["opened_prs_count"] = len(raw_opened)
+        result["opened_prs_truncated"] = len(raw_opened) >= GITHUB_SEARCH_LIMIT
+        result["opened_prs"] = [
+            {
+                "repo": p.get("repository", {}).get("nameWithOwner", ""),
+                "number": p.get("number"),
+                "title": p.get("title"),
+                "state": p.get("state"),
+                "url": p.get("url"),
+            }
+            for p in raw_opened
+        ]
 
     return result
 
@@ -586,6 +757,14 @@ def gather_summary(
         "merged_prs": [],
         "opened_prs": [],
     }
+    if not github:
+        # No query ran: the counts are not measured and must not read as `0`
+        # or as an observed result.
+        pr_summary.update({
+            "open_prs_status": "disabled",
+            "merged_prs_status": "disabled",
+            "opened_prs_status": "disabled",
+        })
     # `day` is a rolling delta over the requested hours unless a calendar date
     # was pinned; `summary` keeps its "today" PR lists.
     gh_since: Optional[datetime] = (
@@ -612,7 +791,7 @@ def gather_summary(
                 planfile_data["completed_count"],
                 source=".planfile/sprints/{history-YYYY-MM-DD,current}.yaml(.fast.json)",
                 scope=scope_str,
-                filter_expr=f"distinct repo/id, status in {{done,completed}}, UTC finish date=={day_str} (updated_at fallback)",
+                filter_expr=_completed_filter(day_str),
             ),
             "planfile_new_blockers_24h": _labeled_count(
                 pf_extended["new_blockers_count"],
@@ -633,16 +812,24 @@ def gather_summary(
                 filter_expr=f"status in {{failed,error,stale}} & updated_within_last_{int(hours)}h",
             ),
             "github_merged_prs_24h": _labeled_count(
-                pr_summary.get("merged_prs_count", 0),
+                _pr_count(pr_summary, "merged_prs_count"),
                 source="gh search prs",
                 scope=gh_scope,
-                filter_expr=f"author:@me state:closed is:merged merged:>={gh_window}",
+                filter_expr=_pr_filter(
+                    f"author:@me state:closed is:merged merged:>={gh_window}",
+                    pr_summary.get("merged_prs_truncated"),
+                ),
+                status=pr_summary.get("merged_prs_status", "observed"),
             ),
             "github_opened_prs_24h": _labeled_count(
-                pr_summary.get("opened_prs_count", 0),
+                _pr_count(pr_summary, "opened_prs_count"),
                 source="gh search prs",
                 scope=gh_scope,
-                filter_expr=f"author:@me created:>={gh_window}",
+                filter_expr=_pr_filter(
+                    f"author:@me created:>={gh_window}",
+                    pr_summary.get("opened_prs_truncated"),
+                ),
+                status=pr_summary.get("opened_prs_status", "observed"),
             ),
         }
         runtime_telemetry = _collect_runtime_telemetry_24h(hours, telemetry_paths=telemetry_paths)
@@ -662,20 +849,24 @@ def gather_summary(
                 "completed_tickets": planfile_data["completed_tickets"],
                 "new_blockers_count": pf_extended["new_blockers_count"],
                 "new_blockers": pf_extended["new_blockers"][:20],
+                "agent_runs_telemetry": agent_runs["telemetry_status"],
                 "agent_runs_completed": agent_runs["completed_runs_count"],
                 "agent_runs_failed": agent_runs["failed_runs_count"],
                 "agent_runs_running": agent_runs["running_runs_count"],
                 "recent_agent_runs": agent_runs["recent_runs"],
                 "runtime_telemetry_24h": runtime_telemetry,
-                "merged_prs_count": pr_summary.get("merged_prs_count", 0),
+                "merged_prs_count": _pr_count(pr_summary, "merged_prs_count"),
                 "merged_prs_truncated": bool(pr_summary.get("merged_prs_truncated")),
+                "merged_prs_status": pr_summary.get("merged_prs_status", "observed"),
                 "merged_prs": pr_summary.get("merged_prs", []),
-                "opened_prs_count": pr_summary.get("opened_prs_count", 0),
+                "opened_prs_count": _pr_count(pr_summary, "opened_prs_count"),
                 "opened_prs_truncated": bool(pr_summary.get("opened_prs_truncated")),
+                "opened_prs_status": pr_summary.get("opened_prs_status", "observed"),
                 "opened_prs": pr_summary.get("opened_prs", []),
             },
             "planfile": {
                 "completed_today": planfile_data["completed_count"],
+                "duplicates_collapsed": planfile_data.get("duplicates_collapsed", 0),
                 "unknown_completion_time_count": planfile_data.get("unknown_completion_time_count", 0),
                 "new_blockers_24h": pf_extended["new_blockers_count"],
                 "completed_tickets": planfile_data["completed_tickets"],
@@ -683,10 +874,12 @@ def gather_summary(
             },
             "agent_runs": agent_runs,
             "github": {
-                "merged_prs_count": pr_summary.get("merged_prs_count", 0),
-                "opened_prs_count": pr_summary.get("opened_prs_count", 0),
+                "merged_prs_count": _pr_count(pr_summary, "merged_prs_count"),
+                "opened_prs_count": _pr_count(pr_summary, "opened_prs_count"),
                 "merged_prs_truncated": bool(pr_summary.get("merged_prs_truncated")),
                 "opened_prs_truncated": bool(pr_summary.get("opened_prs_truncated")),
+                "merged_prs_status": pr_summary.get("merged_prs_status", "observed"),
+                "opened_prs_status": pr_summary.get("opened_prs_status", "observed"),
                 "merged_prs": pr_summary.get("merged_prs", []),
                 "opened_prs": pr_summary.get("opened_prs", []),
             },
@@ -723,7 +916,7 @@ def gather_summary(
             planfile_data["completed_count"],
             source=".planfile/sprints/{history-YYYY-MM-DD,current}.yaml(.fast.json)",
             scope=scope_str,
-            filter_expr=f"distinct repo/id, status in {{done,completed}}, UTC finish date=={day_str} (updated_at fallback)",
+            filter_expr=_completed_filter(day_str),
         ),
         "subactor_active_leases": _labeled_count(
             leases_snap["active_leases_count"],
@@ -744,16 +937,21 @@ def gather_summary(
             filter_expr="non-terminal and expiresAt < now",
         ),
         "github_open_prs_queue": _labeled_count(
-            pr_summary.get("open_prs_count", 0),
+            _pr_count(pr_summary, "open_prs_count"),
             source="gh search prs",
             scope=gh_scope,
             filter_expr="author:@me state:open (limit<=50, truncated>=50)" if pr_summary.get("open_prs_truncated") else "author:@me state:open (limit<=50)",
+            status=pr_summary.get("open_prs_status", "observed"),
         ),
         "github_merged_prs_today": _labeled_count(
-            pr_summary.get("merged_prs_count", 0),
+            _pr_count(pr_summary, "merged_prs_count"),
             source="gh search prs",
             scope=gh_scope,
-            filter_expr=f"author:@me state:closed is:merged merged:>={day_str}",
+            filter_expr=_pr_filter(
+                f"author:@me state:closed is:merged merged:>={day_str}",
+                pr_summary.get("merged_prs_truncated"),
+            ),
+            status=pr_summary.get("merged_prs_status", "observed"),
         ),
     }
 
@@ -779,11 +977,13 @@ def gather_summary(
             "active_live_leases_count": leases_snap["active_live_leases_count"],
             "expired_non_terminal_leases_count": leases_snap["expired_non_terminal_leases_count"],
             "terminal_leases_count": leases_snap["terminal_leases_count"],
-            "open_prs_count": pr_summary.get("open_prs_count", 0),
+            "open_prs_count": _pr_count(pr_summary, "open_prs_count"),
             "open_prs_truncated": bool(pr_summary.get("open_prs_truncated")),
+            "open_prs_status": pr_summary.get("open_prs_status", "observed"),
         },
         "planfile": {
             "completed_today": planfile_data["completed_count"],
+            "duplicates_collapsed": planfile_data.get("duplicates_collapsed", 0),
             "unknown_completion_time_count": planfile_data.get("unknown_completion_time_count", 0),
             "queued": planfile_data["queued_count"],
             "in_progress": pf_extended["in_progress_count"],
@@ -794,7 +994,13 @@ def gather_summary(
             "queued_tickets": planfile_data["queued_tickets"][:20],
         },
         "leases": leases_snap,
-        "github": pr_summary,
+        "github": {
+            **pr_summary,
+            **{
+                key: _pr_count(pr_summary, key)
+                for key in ("open_prs_count", "merged_prs_count", "opened_prs_count")
+            },
+        },
         "counts_labeled": counts_labeled,
     }
 
@@ -836,6 +1042,18 @@ def format_markdown(data: Dict[str, Any]) -> str:
 
     undated = (data.get("planfile") or {}).get("unknown_completion_time_count", 0)
     time_note = f" (pominięte zadania bez daty ukończenia: {undated})" if undated else ""
+    dups = (data.get("planfile") or {}).get("duplicates_collapsed", 0)
+    dup_note = f" (zdeduplikowane kopie w innych checkoutach: {dups})" if dups else ""
+
+    def _pr_value(count: Any, status: Any) -> str:
+        """Render a PR count, or the absence of one; never an unobserved query as `0`."""
+        if status in (None, "observed") and count is not None:
+            return f"`{count}`"
+        if status == "disabled":
+            return "brak danych (GitHub wyłączony: `--no-github`)"
+        if status == "unavailable":
+            return "brak danych (źródło GitHub niedostępne)"
+        return "brak danych (zapytanie `gh search prs` nie powiodło się)"
 
     if mode == "day":
         delta = data.get("delta_24h") or {}
@@ -848,37 +1066,54 @@ def format_markdown(data: Dict[str, Any]) -> str:
         blk_cnt = delta.get("new_blockers_count", 0)
         runs_ok = delta.get("agent_runs_completed", 0)
         runs_fail = delta.get("agent_runs_failed", 0)
+        runs_state = data.get("agent_runs") or {}
+        telemetry_status = delta.get("agent_runs_telemetry") or runs_state.get("telemetry_status") or "observed"
+        runs_dir = runs_state.get("state_tasks_dir", "state_dir/tasks")
+        if telemetry_status == "observed":
+            run_lines = [
+                (
+                    f"- **Zakończone przebiegi agentów (ostatnie {hours}h)**: `{runs_ok}` ukończonych"
+                    + _fmt_label_suffix(labels.get("agent_runs_completed_24h"), "state_dir/tasks/*.json", f"status==completed & updated<={hours}h")
+                ),
+                (
+                    f"- **Nieudane / przerwane przebiegi agentów (ostatnie {hours}h)**: `{runs_fail}` błędnych"
+                    + _fmt_label_suffix(labels.get("agent_runs_failed_24h"), "state_dir/tasks/*.json", f"status in {{failed,stale}} & updated<={hours}h")
+                ),
+            ]
+        else:
+            reason = "katalog zadań nie istnieje" if telemetry_status == "missing" else "katalog zadań jest pusty"
+            run_lines = [
+                (
+                    f"- **Przebiegi agentów (ostatnie {hours}h)**: brak telemetrii ({reason}: `{runs_dir}`); liczby nie są mierzone"
+                    + _fmt_label_suffix(labels.get("agent_runs_completed_24h"), "state_dir/tasks/*.json", f"status==completed & updated<={hours}h")
+                ),
+            ]
         merged_cnt = delta.get("merged_prs_count", gh.get("merged_prs_count", 0))
         opened_cnt = delta.get("opened_prs_count", gh.get("opened_prs_count", 0))
+        merged_status = delta.get("merged_prs_status", gh.get("merged_prs_status"))
+        opened_status = delta.get("opened_prs_status", gh.get("opened_prs_status"))
 
         lines = [
             f"# MONAG {hours}h Operational Delta (`day` — {day}, okno: {hours}h)",
             "",
             f"## 1. {hours}h Delta — Planfile & Uruchomienia Agentów",
             (
-                f"- **Ukończone zadania (dzień kalendarzowy {day})**: `{comp_cnt}` zadań{time_note}"
+                f"- **Ukończone zadania (dzień kalendarzowy {day})**: `{comp_cnt}` zadań{time_note}{dup_note}"
                 + _fmt_label_suffix(labels.get("planfile_completed_24h"), ".planfile/sprints", f"date=={day}")
             ),
             (
                 f"- **Nowe blokery (ostatnie {hours}h)**: `{blk_cnt}` zadań"
                 + _fmt_label_suffix(labels.get("planfile_new_blockers_24h"), ".planfile/sprints/current.yaml", f"status==blocked & updated<={hours}h")
             ),
-            (
-                f"- **Zakończone przebiegi agentów (ostatnie {hours}h)**: `{runs_ok}` ukończonych"
-                + _fmt_label_suffix(labels.get("agent_runs_completed_24h"), "state_dir/tasks/*.json", f"status==completed & updated<={hours}h")
-            ),
-            (
-                f"- **Nieudane / przerwane przebiegi agentów (ostatnie {hours}h)**: `{runs_fail}` błędnych"
-                + _fmt_label_suffix(labels.get("agent_runs_failed_24h"), "state_dir/tasks/*.json", f"status in {{failed,stale}} & updated<={hours}h")
-            ),
+            *run_lines,
             "",
             f"## 2. {hours}h Delta — GitHub Pull Requests",
             (
-                f"- **Zmergowane PR (>= {gh_window})**: `{merged_cnt}`"
+                f"- **Zmergowane PR (>= {gh_window})**: " + _pr_value(merged_cnt, merged_status)
                 + _fmt_label_suffix(labels.get("github_merged_prs_24h"), "gh search prs", f"is:merged merged:>={gh_window}")
             ),
             (
-                f"- **Nowo otwarte PR (>= {gh_window})**: `{opened_cnt}`"
+                f"- **Nowo otwarte PR (>= {gh_window})**: " + _pr_value(opened_cnt, opened_status)
                 + _fmt_label_suffix(labels.get("github_opened_prs_24h"), "gh search prs", f"created:>={gh_window}")
             ),
             "",
@@ -995,7 +1230,7 @@ def format_markdown(data: Dict[str, Any]) -> str:
             )
         ),
         (
-            f"- **Wykonane dzisiaj**: `{pf.get('completed_today', 0)}` zadań{time_note}"
+            f"- **Wykonane dzisiaj**: `{pf.get('completed_today', 0)}` zadań{time_note}{dup_note}"
             + _fmt_label_suffix(
                 labels.get("planfile_completed_today"),
                 ".planfile/sprints/{history,current}.yaml",
@@ -1005,7 +1240,7 @@ def format_markdown(data: Dict[str, Any]) -> str:
         "",
         "## 2. Kolejka GitHub Pull Requests",
         (
-            f"- **Otwarte PR w kolejce**: `{gh.get('open_prs_count', 0)}`"
+            "- **Otwarte PR w kolejce**: " + _pr_value(gh.get("open_prs_count", 0), gh.get("open_prs_status"))
             + _fmt_label_suffix(
                 labels.get("github_open_prs_queue"),
                 "gh search prs",
@@ -1013,7 +1248,7 @@ def format_markdown(data: Dict[str, Any]) -> str:
             )
         ),
         (
-            f"- **Zmergowane dzisiaj (>= {day})**: `{gh.get('merged_prs_count', 0)}`"
+            f"- **Zmergowane dzisiaj (>= {day})**: " + _pr_value(gh.get("merged_prs_count", 0), gh.get("merged_prs_status"))
             + _fmt_label_suffix(
                 labels.get("github_merged_prs_today"),
                 "gh search prs",
