@@ -256,14 +256,38 @@ def _pr_filter(expr: str, truncated: Any) -> str:
     return f"{expr} {suffix}"
 
 
-def _labeled_count(value: int, source: str, scope: str, filter_expr: str) -> Dict[str, Any]:
-    """Attach explicit source, scope, and filter provenance to a reported count."""
-    return {
-        "value": int(value),
+def _pr_count(pr_summary: Dict[str, Any], key: str) -> Optional[int]:
+    """Return a PR count only when its query was observed; never an unobserved query as `0`."""
+    status_key = f"{key[: -len('_count')]}_status" if key.endswith("_count") else f"{key}_status"
+    if pr_summary.get(status_key, "observed") != "observed":
+        return None
+    value = pr_summary.get(key)
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def _labeled_count(
+    value: Optional[int],
+    source: str,
+    scope: str,
+    filter_expr: str,
+    status: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Attach explicit source, scope, filter and observation status to a reported count.
+
+    `value` stays `None` when the underlying query was not observed, so an
+    unavailable count never reads as `0`.
+    """
+    label: Dict[str, Any] = {
+        "value": None if value is None else int(value),
         "source": source,
         "scope": scope,
         "filter": filter_expr,
     }
+    if status is not None:
+        label["status"] = status
+    return label
 
 
 def _discover_sprint_dirs(root: Path, depth: int = 2) -> List[Path]:
@@ -733,6 +757,14 @@ def gather_summary(
         "merged_prs": [],
         "opened_prs": [],
     }
+    if not github:
+        # No query ran: the counts are not measured and must not read as `0`
+        # or as an observed result.
+        pr_summary.update({
+            "open_prs_status": "disabled",
+            "merged_prs_status": "disabled",
+            "opened_prs_status": "disabled",
+        })
     # `day` is a rolling delta over the requested hours unless a calendar date
     # was pinned; `summary` keeps its "today" PR lists.
     gh_since: Optional[datetime] = (
@@ -780,22 +812,24 @@ def gather_summary(
                 filter_expr=f"status in {{failed,error,stale}} & updated_within_last_{int(hours)}h",
             ),
             "github_merged_prs_24h": _labeled_count(
-                pr_summary.get("merged_prs_count", 0),
+                _pr_count(pr_summary, "merged_prs_count"),
                 source="gh search prs",
                 scope=gh_scope,
                 filter_expr=_pr_filter(
                     f"author:@me state:closed is:merged merged:>={gh_window}",
                     pr_summary.get("merged_prs_truncated"),
                 ),
+                status=pr_summary.get("merged_prs_status", "observed"),
             ),
             "github_opened_prs_24h": _labeled_count(
-                pr_summary.get("opened_prs_count", 0),
+                _pr_count(pr_summary, "opened_prs_count"),
                 source="gh search prs",
                 scope=gh_scope,
                 filter_expr=_pr_filter(
                     f"author:@me created:>={gh_window}",
                     pr_summary.get("opened_prs_truncated"),
                 ),
+                status=pr_summary.get("opened_prs_status", "observed"),
             ),
         }
         runtime_telemetry = _collect_runtime_telemetry_24h(hours, telemetry_paths=telemetry_paths)
@@ -821,11 +855,11 @@ def gather_summary(
                 "agent_runs_running": agent_runs["running_runs_count"],
                 "recent_agent_runs": agent_runs["recent_runs"],
                 "runtime_telemetry_24h": runtime_telemetry,
-                "merged_prs_count": pr_summary.get("merged_prs_count", 0),
+                "merged_prs_count": _pr_count(pr_summary, "merged_prs_count"),
                 "merged_prs_truncated": bool(pr_summary.get("merged_prs_truncated")),
                 "merged_prs_status": pr_summary.get("merged_prs_status", "observed"),
                 "merged_prs": pr_summary.get("merged_prs", []),
-                "opened_prs_count": pr_summary.get("opened_prs_count", 0),
+                "opened_prs_count": _pr_count(pr_summary, "opened_prs_count"),
                 "opened_prs_truncated": bool(pr_summary.get("opened_prs_truncated")),
                 "opened_prs_status": pr_summary.get("opened_prs_status", "observed"),
                 "opened_prs": pr_summary.get("opened_prs", []),
@@ -840,8 +874,8 @@ def gather_summary(
             },
             "agent_runs": agent_runs,
             "github": {
-                "merged_prs_count": pr_summary.get("merged_prs_count", 0),
-                "opened_prs_count": pr_summary.get("opened_prs_count", 0),
+                "merged_prs_count": _pr_count(pr_summary, "merged_prs_count"),
+                "opened_prs_count": _pr_count(pr_summary, "opened_prs_count"),
                 "merged_prs_truncated": bool(pr_summary.get("merged_prs_truncated")),
                 "opened_prs_truncated": bool(pr_summary.get("opened_prs_truncated")),
                 "merged_prs_status": pr_summary.get("merged_prs_status", "observed"),
@@ -903,19 +937,21 @@ def gather_summary(
             filter_expr="non-terminal and expiresAt < now",
         ),
         "github_open_prs_queue": _labeled_count(
-            pr_summary.get("open_prs_count", 0),
+            _pr_count(pr_summary, "open_prs_count"),
             source="gh search prs",
             scope=gh_scope,
             filter_expr="author:@me state:open (limit<=50, truncated>=50)" if pr_summary.get("open_prs_truncated") else "author:@me state:open (limit<=50)",
+            status=pr_summary.get("open_prs_status", "observed"),
         ),
         "github_merged_prs_today": _labeled_count(
-            pr_summary.get("merged_prs_count", 0),
+            _pr_count(pr_summary, "merged_prs_count"),
             source="gh search prs",
             scope=gh_scope,
             filter_expr=_pr_filter(
                 f"author:@me state:closed is:merged merged:>={day_str}",
                 pr_summary.get("merged_prs_truncated"),
             ),
+            status=pr_summary.get("merged_prs_status", "observed"),
         ),
     }
 
@@ -941,8 +977,9 @@ def gather_summary(
             "active_live_leases_count": leases_snap["active_live_leases_count"],
             "expired_non_terminal_leases_count": leases_snap["expired_non_terminal_leases_count"],
             "terminal_leases_count": leases_snap["terminal_leases_count"],
-            "open_prs_count": pr_summary.get("open_prs_count", 0),
+            "open_prs_count": _pr_count(pr_summary, "open_prs_count"),
             "open_prs_truncated": bool(pr_summary.get("open_prs_truncated")),
+            "open_prs_status": pr_summary.get("open_prs_status", "observed"),
         },
         "planfile": {
             "completed_today": planfile_data["completed_count"],
@@ -957,7 +994,13 @@ def gather_summary(
             "queued_tickets": planfile_data["queued_tickets"][:20],
         },
         "leases": leases_snap,
-        "github": pr_summary,
+        "github": {
+            **pr_summary,
+            **{
+                key: _pr_count(pr_summary, key)
+                for key in ("open_prs_count", "merged_prs_count", "opened_prs_count")
+            },
+        },
         "counts_labeled": counts_labeled,
     }
 
@@ -1003,9 +1046,13 @@ def format_markdown(data: Dict[str, Any]) -> str:
     dup_note = f" (zdeduplikowane kopie w innych checkoutach: {dups})" if dups else ""
 
     def _pr_value(count: Any, status: Any) -> str:
-        """Render a PR count, or the absence of one; never a failed query as `0`."""
-        if status in (None, "observed"):
+        """Render a PR count, or the absence of one; never an unobserved query as `0`."""
+        if status in (None, "observed") and count is not None:
             return f"`{count}`"
+        if status == "disabled":
+            return "brak danych (GitHub wyłączony: `--no-github`)"
+        if status == "unavailable":
+            return "brak danych (źródło GitHub niedostępne)"
         return "brak danych (zapytanie `gh search prs` nie powiodło się)"
 
     if mode == "day":

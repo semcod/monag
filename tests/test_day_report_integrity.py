@@ -212,9 +212,51 @@ def test_failed_github_query_is_not_reported_as_zero(tmp_path: Path) -> None:
 
     assert data["delta_24h"]["merged_prs_status"] == "failed"
     assert data["delta_24h"]["opened_prs_status"] == "failed"
+    assert data["delta_24h"]["merged_prs_count"] is None
+    assert data["delta_24h"]["opened_prs_count"] is None
+    assert data["github"]["merged_prs_count"] is None
+    labels = data["counts_labeled"]
+    assert labels["github_merged_prs_24h"]["value"] is None
+    assert labels["github_merged_prs_24h"]["status"] == "failed"
+    assert labels["github_opened_prs_24h"]["value"] is None
+    assert labels["github_opened_prs_24h"]["status"] == "failed"
     md = summary.format_markdown(data)
     assert "brak danych" in md
     assert "`0`" not in md.split("## 2.")[1]
+
+
+def test_disabled_github_is_not_reported_as_zero(tmp_path: Path) -> None:
+    data = summary.gather_summary(tmp_path, github=False, mode="day", state_dir=tmp_path)
+
+    assert data["delta_24h"]["merged_prs_status"] == "disabled"
+    assert data["delta_24h"]["opened_prs_status"] == "disabled"
+    assert data["delta_24h"]["merged_prs_count"] is None
+    assert data["delta_24h"]["opened_prs_count"] is None
+    assert data["counts_labeled"]["github_merged_prs_24h"]["value"] is None
+    md = summary.format_markdown(data)
+    assert "brak danych (GitHub wyłączony" in md
+    assert "`0`" not in md.split("## 2.")[1]
+
+
+def test_observed_pr_counts_stay_numbers_with_status(tmp_path: Path) -> None:
+    prs = dict(
+        _EMPTY_PRS,
+        merged_prs_count=7,
+        opened_prs_count=2,
+        open_prs_status="observed",
+        merged_prs_status="observed",
+        opened_prs_status="observed",
+    )
+    with patch("monag.summary.query_github_pr_metrics", return_value=prs):
+        data = summary.gather_summary(tmp_path, github=True, mode="day", state_dir=tmp_path)
+
+    assert data["delta_24h"]["merged_prs_count"] == 7
+    assert data["delta_24h"]["opened_prs_count"] == 2
+    labels = data["counts_labeled"]
+    assert labels["github_merged_prs_24h"]["value"] == 7
+    assert labels["github_merged_prs_24h"]["status"] == "observed"
+    assert labels["github_opened_prs_24h"]["value"] == 2
+    assert "`7`" in summary.format_markdown(data)
 
 
 def test_timed_out_github_query_is_reported_as_failed() -> None:
