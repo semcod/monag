@@ -29,7 +29,9 @@ def test_day_queries_github_from_now_minus_hours(tmp_path: Path) -> None:
     assert before - timedelta(hours=12, seconds=1) <= since <= after - timedelta(hours=12) + timedelta(seconds=1)
     window = data["github_window_since"]
     assert window == since.strftime("%Y-%m-%dT%H:%M:%SZ")
-    assert data["counts_labeled"]["github_merged_prs_24h"]["filter"].endswith(f"merged:>={window}")
+    merged_filter = data["counts_labeled"]["github_merged_prs_24h"]["filter"]
+    assert f"merged:>={window}" in merged_filter
+    assert merged_filter.endswith("(limit<=1000)")
 
     md = summary.format_markdown(data)
     assert "MONAG 12h Operational Delta" in md
