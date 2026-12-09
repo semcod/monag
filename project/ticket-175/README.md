@@ -3,7 +3,7 @@
 - **ID**: ticket-175
 - **Owner**: unresolved:human
 - **Status**: IN_PROGRESS
-- **Workflow state**: EDIT
+- **Workflow state**: PUBLICATION
 - **Created**: 2026-12-09
 
 ## Goal and scope
@@ -27,18 +27,18 @@ URTLog data sources, and no change to the queue metrics.
 
 ## Acceptance criteria
 
-- [ ] AC-01: Completed tickets of one repository (identified by its
+- [x] AC-01: Completed tickets of one repository (identified by its
   normalized `origin`) observed with the same id in several checkouts collapse
   into one entry that records the other checkout paths; tickets of different
   repositories are never merged, and checkouts without an origin are never
   merged.
-- [ ] AC-02: Merged and opened PR queries use the full `gh search prs` limit
+- [x] AC-02: Merged and opened PR queries use the full `gh search prs` limit
   with a timeout that fits it, every PR count label discloses the limit and the
   truncation state, and a failed or timed-out query is reported as unavailable
   instead of `0`.
-- [ ] AC-03: Missing or empty agent-run telemetry is reported as unavailable
+- [x] AC-03: Missing or empty agent-run telemetry is reported as unavailable
   instead of `0` completed / `0` failed, in JSON and Markdown.
-- [ ] AC-04: `pytest` and `./project/governance-check.sh` pass.
+- [x] AC-04: `pytest` and `./project/governance-check.sh` pass.
 
 ## Session authority
 
