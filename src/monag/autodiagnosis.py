@@ -1287,9 +1287,16 @@ def _parse_subllm_response(text: str, fallback_anomaly: Dict[str, Any]) -> Dict[
 
 def synthesize_tickets_with_subllm(anomalies: Any,
                                    runner: Optional[Callable[[str], str]] = None,
-                                   db: Optional[Any] = None) -> List[Dict[str, Any]]:
-    """Synthesize high-fidelity Planfile/GitHub/Koru tickets from raw anomalies using SubLLM."""
-    if runner is None:
+                                   db: Optional[Any] = None,
+                                   use_subllm: bool = True) -> List[Dict[str, Any]]:
+    """Synthesize high-fidelity Planfile/GitHub/Koru tickets from raw anomalies using SubLLM.
+
+    ``use_subllm=False`` (``autodiagnose --no-subllm``) builds deterministic tickets only and
+    never discovers or calls a SubLLM runner; ``runner=None`` alone still means auto-discover.
+    """
+    if not use_subllm:
+        runner = None
+    elif runner is None:
         runner = _find_subllm_runner()
 
     report_dict: Optional[Dict[str, Any]] = None
