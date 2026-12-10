@@ -1082,8 +1082,11 @@ def main(argv=None):
             if database is not None:
                 # Synthesis still needs the cache; the CLI owns its lifetime.
                 stack.callback(database.close)
-            runner = autodiagnosis._find_subllm_runner() if getattr(args, 'subllm', True) else None
-            tickets = autodiagnosis.synthesize_tickets_with_subllm(diag_report, runner=runner)
+            use_subllm = getattr(args, 'subllm', True)
+            runner = autodiagnosis._find_subllm_runner() if use_subllm else None
+            tickets = autodiagnosis.synthesize_tickets_with_subllm(
+                diag_report, runner=runner, use_subllm=use_subllm
+            )
 
             if getattr(args, 'emit_planfile', False):
                 payload = {
