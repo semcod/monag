@@ -595,4 +595,10 @@ def snapshot(root, state_dir, depth=2, since='24 hours ago', github=False, cache
             'duration_seconds': round(time.monotonic() - start, 2)}
     if os.environ.get('URTLOG_STATE_DIR'):
         record_monag_snapshot(result)
+    try:
+        from .uribus_sink import emit_snapshot_to_uribus
+
+        emit_snapshot_to_uribus(result)
+    except Exception:  # noqa: BLE001 - telemetry must never break a status snapshot
+        pass
     return result

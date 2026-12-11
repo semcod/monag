@@ -27,6 +27,10 @@ change to the repository scan deadline.
   `signals`.
 - [x] AC-02: a missing `/proc/pressure/memory` reports `None` and adds no
   signal; a host without swap never reports full swap.
+- [x] AC-03: every status snapshot publishes one bounded evaluation to the
+  loopback UriBus as `MONAG_<SIGNAL>_PRESSURE` (or `MONAG_CLEAN`) through
+  `proc://uribus/eval/record`, fail-open and opt-in via `MONAG_URIBUS_URL` /
+  `MONAG_EMIT_URIBUS`.
 
 ## Session authorization
 

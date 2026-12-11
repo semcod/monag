@@ -14,7 +14,9 @@
     "project/TICKETS.md",
     "src/monag/monitor.py",
     "src/monag/resources.py",
-    "tests/test_host_resources.py"
+    "src/monag/uribus_sink.py",
+    "tests/test_host_resources.py",
+    "tests/test_uribus_sink.py"
   ],
   "forbiddenPaths": [
     "project/ticket-*/user-*.md"
