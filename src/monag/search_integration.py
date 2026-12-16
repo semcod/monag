@@ -82,10 +82,13 @@ def discover_code_intents(
 def rerank_recommendations_with_d1(
     query: str,
     recommendations: list[dict[str, Any]],
-    model: str = "d1:3b",
+    model: str = "d1:2b",
     timeout_s: float = 15.0,
 ) -> list[dict[str, Any]]:
-    """Rerank recommendations using fast local Liquid D1 (d1:3b) decision routing.
+    """Rerank recommendations using fast local Liquid D1 (d1:2b) decision routing.
+
+    Inference is delegated to ``subactor_search.decision_adapter`` which must
+    reach the OQLLM ecosystem (never raw Ollama). The former 3B model is retired.
 
     Gracefully falls back to original ordering if inference is unreachable.
     """
