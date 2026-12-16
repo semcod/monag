@@ -3,8 +3,8 @@
 Integrates fleet diagnostics (diagit, git-state), task coverage (monag),
 and learning-loop failure patterns (subactor.reflex). Synthesizes actionable,
 high-value tickets via SubLLM, writes them directly to target repositories'
-Planfile sprints, and prepares them for GitHub Issues synchronization and
-autonomous execution by Koru Autonomous.
+Planfile sprints for local work, or submits explicitly scoped incident reports
+to the Planfile API for publication.
 """
 from __future__ import annotations
 
@@ -1427,10 +1427,14 @@ Observed technical defect in `{target}`:
             "mode": "automatic",
         }
 
+        details = anom.get("details")
+        observed_scope = details.get("unit") if isinstance(details, dict) else None
         ticket = {
             "title": title,
             "description": description.strip(),
             "target_repo": target,
+            "observed_repository": anom.get("target"),
+            "observation_scope": observed_scope,
             "tier": tier,
             "priority": priority,
             "weight": int(anom.get("weight", 0) or 0),
@@ -1497,7 +1501,12 @@ def sync_planfile_github(repo_path: Path) -> Dict[str, Any]:
 def dispatch_tickets_to_planfile(tickets: List[Dict[str, Any]], root: Path,
                                  sprint: str = "current",
                                  sync_github: bool = False) -> Dict[str, Any]:
-    """Write synthesized tickets into target projects' Planfile sprint storage."""
+    """Keep local dispatch compatible and route GitHub requests through Planfile."""
+    if sync_github:
+        from .planfile_publication import publish_diagnostics
+
+        return publish_diagnostics(tickets, sprint)
+
     results: Dict[str, Any] = {
         "total_tickets": len(tickets),
         "dispatched": 0,
@@ -1669,11 +1678,5 @@ def dispatch_tickets_to_planfile(tickets: List[Dict[str, Any]], root: Path,
             results["tickets_by_repo"][target] = added_for_repo
         except Exception as err:
             results["errors"].append(f"Failed to write {sprint_file}: {err}")
-
-    if sync_github:
-        results["github_sync"] = []
-        for updated_repo in results["repositories_updated"]:
-            sync_res = sync_planfile_github(Path(updated_repo))
-            results["github_sync"].append(sync_res)
 
     return results

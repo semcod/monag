@@ -89,12 +89,16 @@ class TestAdvancedAutodiagnosis(unittest.TestCase):
             }
         ]
 
-        with patch("monag.autodiagnosis.sync_planfile_github") as mock_sync:
-            mock_sync.return_value = {"target": str(repo), "ok": True, "exit_code": 0}
+        with patch("monag.planfile_publication.publish_diagnostics") as publish:
+            publish.return_value = {
+                "dispatched": 1, "github_sync": [{"target": "org/dispatched-repo", "state": "published"}],
+            }
             res = autodiagnosis.dispatch_tickets_to_planfile(tickets, root=self.root, sync_github=True)
+            publish.assert_called_once_with(tickets, "current")
             self.assertEqual(res["dispatched"], 1)
             self.assertEqual(len(res["github_sync"]), 1)
-            self.assertTrue(res["github_sync"][0]["ok"])
+            self.assertEqual(res["github_sync"][0]["state"], "published")
+            self.assertFalse((repo / ".planfile").exists())
 
     def test_panel_sync_github_endpoint(self):
         repo = self.root / "panel-repo"

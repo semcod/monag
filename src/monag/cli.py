@@ -467,7 +467,7 @@ def main(argv=None):
     autodiagnose_parser.add_argument('--feed-planfile', '--dispatch', dest='feed_planfile', action='store_true',
                                      help='directly write synthesized tickets into target projects .planfile/sprints storage')
     autodiagnose_parser.add_argument('--sync-github', action='store_true', default=False,
-                                     help='synchronize dispatched Planfile tickets to GitHub Issues via planfile sync github')
+                                     help='publish through repository endpoints in MONAG_PLANFILE_PUBLICATION_ROUTES (JSON)')
     autodiagnose_parser.add_argument('--sprint', default='current',
                                      help='target sprint for --feed-planfile (default: current)')
     autodiagnose_parser.add_argument('--budget-seconds', type=float, default=None,
@@ -1110,8 +1110,9 @@ def main(argv=None):
                     for repo, tids in dispatch_res.get('tickets_by_repo', {}).items():
                         print(f"  {repo}: {', '.join(tids)}")
                     for sync_item in dispatch_res.get('github_sync', []):
-                        status_str = "OK" if sync_item.get("ok") else f"FAILED ({sync_item.get('error') or sync_item.get('stderr')})"
-                        print(f"  GitHub Sync ({Path(sync_item['target']).name}): {status_str}")
+                        route = sync_item.get("target", "unresolved")
+                        evidence = sync_item.get("url") or sync_item.get("ticket_id") or sync_item.get("error", "")
+                        print(f"  GitHub ({route}): {sync_item['state']} {evidence}".rstrip())
                     for err in dispatch_res.get('errors', []):
                         print(f"  ERROR: {err}", file=sys.stderr)
                 return 0 if not dispatch_res.get('errors') else 1
