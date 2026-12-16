@@ -101,3 +101,21 @@ def test_opt_in_absent_invalid_and_partial_journal(journal, monkeypatch, tmp_pat
     (broken / "urilog.sqlite3").write_bytes(b"unreadable")
     monkeypatch.setenv("URTLOG_STATE_DIR", str(broken))
     assert probe.probe_fact_advisories(1)[0]["cause"] == "oqllm-advice-journal"
+
+
+@pytest.mark.parametrize("route", ["subllm://decision/d1_2b/fact-review", "subllm://decision/d1_3b/fact-review"])
+def test_fact_history_across_d1_migration(journal, route):
+    assert probe.ROUTE == "subllm://decision/d1_2b/fact-review"
+    journal("s1", "started", cause="episode", timeout_seconds=35, route=route)
+    journal("failed", "failed", cause="s1", failure_kind="http_error", route=route)
+    alert, = probe.probe_fact_advisories(1)
+    assert alert["advisory_state"] == "http_error"
+    journal("fact-advice-episode", "succeeded", source="oqllm-fact-advice", cause="episode", route=route)
+    assert probe.probe_fact_advisories(1) == []
+
+
+def test_reject_cross_route_failure(journal):
+    journal("s1", "started", cause="episode", timeout_seconds=35)
+    journal("wrong", "failed", cause="s1", failure_kind="http_error", route="subllm://decision/d1_3b/fact-review")
+    alert, = probe.probe_fact_advisories(1)
+    assert alert["advisory_state"] == "overdue_without_outcome"
