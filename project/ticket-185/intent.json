@@ -1,0 +1,87 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-185",
+  "summary": "Prepare a disabled timer that records drift incidents in URTLog",
+  "workstream": "infrastructure",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-185/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "infra/systemd/README.md",
+    "infra/systemd/drift-urtlog.env.example",
+    "infra/systemd/monag-drift-urtlog.service",
+    "infra/systemd/monag-drift-urtlog.timer"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "ecddf201c599c64fd9d1a39529715c8bfbcaff97",
+    "targetBranch": "main",
+    "outcome": "An operator can install a timer that records declared drift incidents in URTLog",
+    "nonGoals": [
+      "Installing or enabling the units on any host.",
+      "Changing monag drift or its record format (ticket-184)."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxAffectedComponents": 1,
+      "maxImplementationFiles": 4,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "A plain oneshot user unit with a timer, following the existing URTLog triage template; prerequisites are checked by a quoted shell test so an unset variable fails before Monag starts.",
+      "components": [
+        {
+          "name": "drift-urtlog-timer",
+          "paths": [
+            "infra/systemd/monag-drift-urtlog.service",
+            "infra/systemd/monag-drift-urtlog.timer",
+            "infra/systemd/drift-urtlog.env.example",
+            "infra/systemd/README.md"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "monag-drift-urtlog.timer"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "systemctl --user disable --now monag-drift-urtlog.timer and remove the two units; written URTLog events stay as history."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "systemd-analyze --user verify infra/systemd/monag-drift-urtlog.service infra/systemd/monag-drift-urtlog.timer"
+        ],
+        "evidence": "Both units parse; the service runs monag --json drift --spec MONAG_DRIFT_SPEC --record with exit status 1 counted as success."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "systemd-run --user --wait --collect -p EnvironmentFile=ENV /bin/sh -c PRECHECK"
+        ],
+        "evidence": "The precheck fails without the incident owner or with a missing executable, and passes when the owner comes from the file or from the user manager."
+      }
+    ]
+  }
+}
