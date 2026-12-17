@@ -6,16 +6,22 @@ import ipaddress
 import json
 import os
 import re
+from datetime import datetime
 from typing import Any
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+from .drift import diagnostic_finding
 
 _REPOSITORY = re.compile(r"[a-z0-9][a-z0-9_.-]{0,99}/[a-z0-9][a-z0-9_.-]{0,99}")
 _CODE = re.compile(r"[A-Z][A-Z0-9_-]{0,63}")
 _TICKET = re.compile(r"[A-Z][A-Z0-9_-]{0,31}-[0-9]+")
 _SHA256 = re.compile(r"[a-f0-9]{64}")
 _RECEIPT_SCHEMA = "planfile.github-publication-status/v1"
+_RESOURCE = re.compile(r"[a-z][a-z0-9_.-]{0,63}")
+# Informational observations get no incident record.
+_IMPACT = {"WARNING": "normal", "MEDIUM": "normal", "ERROR": "high", "HIGH": "high", "CRITICAL": "critical"}
 _POLLABLE = {"queued", "sending", "retry_pending"}
 
 
@@ -76,7 +82,30 @@ def _remote_issue(status: dict, repo: str) -> str | None:
     return None
 
 
-def _submit(origin: str, repo: str, code: str, dedupe: str, sprint: str, priority: str) -> dict:
+def _finding(ticket: dict, repo: str, code: str, scope: str, dedupe: str) -> dict | None:
+    """Shared D03 incident record for an observed diagnostic, or None.
+
+    Only the probe's code, severity, scope and time are used, never model text.
+    """
+    impact = _IMPACT.get(str(ticket.get("severity", "")).upper())
+    try:
+        at = datetime.fromisoformat(str(ticket.get("created_at")))
+    except ValueError:
+        return None
+    if impact is None or at.tzinfo is None:
+        return None
+    resource = scope or "repository"
+    if not _RESOURCE.fullmatch(resource):
+        resource = "scope-" + hashlib.sha256(scope.encode("utf-8")).hexdigest()
+    cause = code.lower().replace("_", "-")
+    record = diagnostic_finding(
+        {"repository": repo, "resource": resource, "cause": cause}, dedupe,
+        {"name": scope, "source": "monag.autodiagnosis", "expected": "no-finding", "observed": code}, at)
+    return record and {**record, "impact": impact, "next_action": "inspect-" + resource}
+
+
+def _submit(origin: str, repo: str, code: str, dedupe: str, sprint: str, priority: str,
+            finding: dict | None = None) -> dict:
     result: dict[str, Any] = {
         "target": repo, "code": code, "dedupe_key": dedupe, "state": "create_unconfirmed",
     }
@@ -97,7 +126,8 @@ def _submit(origin: str, repo: str, code: str, dedupe: str, sprint: str, priorit
             "integration": ["github"],
             "auto_sync": True,
             "dedupe_key": dedupe,
-            "source": {"tool": "monag", "context": {"code": code, "diagnostic_key": dedupe}},
+            "source": {"tool": "monag", "context": {
+                "code": code, "diagnostic_key": dedupe, **({"diagnostic_finding": finding} if finding else {})}},
             "executor": {"kind": "human", "mode": "interactive"},
             "execution": {"queue": "human", "state": "waiting_input", "max_attempts": 1},
         }
@@ -178,7 +208,8 @@ def publish_diagnostics(tickets: list[dict], sprint: str) -> dict:
             report["github_sync"].append({"target": repo, "state": "proposal", "error": "planfile_store_unverified"})
             report["errors"].append("planfile_store_unverified")
             continue
-        row = _submit(origin, repo, code, key, sprint, ticket.get("priority", "normal"))
+        row = _submit(origin, repo, code, key, sprint, ticket.get("priority", "normal"),
+                      _finding(ticket, repo, code, scope, key))
         report["github_sync"].append(row)
         if row.get("ticket_id"):
             report["dispatched"] += 1
