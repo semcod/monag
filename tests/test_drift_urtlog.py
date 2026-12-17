@@ -7,10 +7,14 @@ import pytest
 from monag import drift
 from monag import drift_urtlog
 
-store_mod = pytest.importorskip('urtlog.store')
-
 NOW = datetime(2027, 1, 15, 8, 0, tzinfo=UTC)
 INCIDENT = {'repository': 'semcod/demo', 'resource': 'lock-file', 'cause': 'pin-drift'}
+
+
+@pytest.fixture(autouse=True)
+def store_mod():
+    # Inside a fixture, so the module still imports where unittest discovers it without URTLog.
+    return pytest.importorskip('urtlog.store')
 
 
 @pytest.fixture
@@ -37,7 +41,7 @@ def run(tmp_path, version, at, incident=INCIDENT):
 
 
 def events(tmp_path):
-    store = store_mod.UrtLogStore(tmp_path / 'log')
+    store = pytest.importorskip('urtlog.store').UrtLogStore(tmp_path / 'log')
     try:
         return [(row[0], row[1], json.loads(row[2])['metadata']) for row in store.conn.execute(
             "SELECT status, repository, record_json FROM events WHERE source='monag' ORDER BY seq")]
