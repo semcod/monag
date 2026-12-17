@@ -266,6 +266,8 @@ def main(argv=None):
     drift_parser.add_argument('--spec', type=Path, default=None,
                               help='monag.ssot-drift/v1 JSON specification (defaults to $MONAG_DRIFT_SPEC, '
                                    '~/.config/monag/drift.json, <root>/.monag/drift.json, or <state-dir>/drift.json)')
+    drift_parser.add_argument('--record', action='store_true',
+                              help='write declared incidents to URTLog ($URTLOG_STATE_DIR); the check itself stays read-only')
     doctor_parser = sub.add_parser('doctor', parents=[common_sub_parser], help='diagnose dependencies, worktrees, and process visibility')
     doctor_parser.add_argument('--fix', action='store_true', help='automatically prune orphaned worktrees, remove merged ticket branches, and run housekeeping')
     doctor_parser.add_argument('--safe-fix', dest='safe_fix', action='store_true', help='safely prune merged/clean worktrees and branches conforming to Wellmanifest Worktrees v5')
@@ -594,7 +596,11 @@ def main(argv=None):
                 parser.error('drift requires --spec PATH or an existing default spec '
                              '($MONAG_DRIFT_SPEC, ~/.config/monag/drift.json, <root>/.monag/drift.json, '
                              '<state-dir>/drift.json)')
-            report = drift.check(drift.load_spec(spec_path))
+            spec = drift.load_spec(spec_path)
+            report = drift.check(spec)
+            if getattr(args, 'record', False):
+                from .drift_urtlog import record_drift
+                report['urtlog'] = record_drift(spec, report, os.environ.get('URTLOG_STATE_DIR', '').strip())
             if output_format == 'json':
                 print(json.dumps(report, indent=2, ensure_ascii=False))
             else:
