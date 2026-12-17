@@ -3,8 +3,11 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import re
 from threading import Lock, Thread
 from urllib.parse import parse_qs, urlsplit
+
+import pytest
 
 from monag.autodiagnosis import dispatch_tickets_to_planfile
 from monag.planfile_publication import publish_diagnostics
@@ -134,3 +137,49 @@ def test_outage_and_missing_configuration_remain_proposals(monkeypatch):
     assert report["github_sync"][0]["error"] == "planfile_store_unverified"
     configure(monkeypatch, "http://192.0.2.1:8765")
     assert publish_diagnostics([TICKET], "current")["errors"] == ["publication_configuration_invalid"]
+
+
+OBSERVED = {**TICKET, "severity": "ERROR", "created_at": "2026-12-17T10:00:00+00:00"}
+
+
+def published_context(monkeypatch, ticket, *, scope=True):
+    for name, value in (("URTLOG_INCIDENT_OWNER", "example"), ("URTLOG_INCIDENT_ENVIRONMENT", "workstation")):
+        monkeypatch.setenv(name, value) if scope else monkeypatch.delenv(name, raising=False)
+    with planfile() as (origin, _, requests):
+        configure(monkeypatch, origin)
+        assert publish_diagnostics([ticket], "current")["dispatched"] == 1
+    return requests[0]["source"]["context"], requests[0]["dedupe_key"]
+
+
+def test_published_diagnostic_carries_the_shared_incident_record(monkeypatch):
+    context, key = published_context(monkeypatch, OBSERVED)
+    record = context["diagnostic_finding"]
+    assert {name: record[name] for name in ("schema", "producer", "repository", "owner", "environment", "resource",
+                                             "cause", "impact", "next_action", "observed_at", "valid_until")} == {
+        "schema": "subactor.diagnostic-finding/v1", "producer": "monag", "repository": REPO, "owner": "example",
+        "environment": "workstation", "resource": "worker.service", "cause": "archive-missing", "impact": "high",
+        "next_action": "inspect-worker.service", "observed_at": "2026-12-17T10:00:00.000000Z",
+        "valid_until": "2026-12-17T11:00:00.000000Z"}
+    assert all(re.fullmatch(r"ni:///sha-256;[a-f0-9]{64}", record[name])
+               for name in ("occurrence", "evidence", "trace", "expected", "observed"))
+    # A later observation is a new occurrence of the same incident, and the ticket key does not change.
+    later, same_key = published_context(monkeypatch, {**OBSERVED, "created_at": "2026-12-17T12:00:00+00:00"})
+    assert later["diagnostic_finding"]["occurrence"] != record["occurrence"]
+    assert [later["diagnostic_finding"][name] for name in ("expected", "observed")] == [record["expected"], record["observed"]]
+    assert same_key == key == published_context(monkeypatch, TICKET)[1]
+
+
+@pytest.mark.parametrize("scope", ["User@1000.service", "x" * 128])
+def test_a_scope_outside_the_shared_vocabulary_is_hashed(monkeypatch, scope):
+    record = published_context(monkeypatch, {**OBSERVED, "observation_scope": scope})[0]["diagnostic_finding"]
+    assert re.fullmatch(r"scope-[a-f0-9]{64}", record["resource"])
+
+
+@pytest.mark.parametrize("change", [{"severity": "INFO"}, {"severity": None}, {"created_at": None},
+                                    {"created_at": "2026-12-17T10:00:00"}])
+def test_unqualified_observation_is_published_without_a_record(monkeypatch, change):
+    assert "diagnostic_finding" not in published_context(monkeypatch, {**OBSERVED, **change})[0]
+
+
+def test_unconfigured_host_publishes_without_a_record(monkeypatch):
+    assert "diagnostic_finding" not in published_context(monkeypatch, OBSERVED, scope=False)[0]

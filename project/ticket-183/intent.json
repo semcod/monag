@@ -1,0 +1,89 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-183",
+  "summary": "Carry the shared incident record in published diagnostics",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-183/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/monag/planfile_publication.py",
+    "tests/test_planfile_publication.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "cb87064be380b66e276dd4166cd2d165caf69fe9",
+    "targetBranch": "main",
+    "outcome": "A published monag diagnostic identifies its incident in the shared format",
+    "nonGoals": [
+      "Deployment.",
+      "Changing the deduplication key.",
+      "Admitting repair work."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxAffectedComponents": 1,
+      "maxImplementationFiles": 2,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Reuse the record builder in drift.py and put the record in the existing free-form source.context field of the Planfile ticket.",
+      "components": [
+        {
+          "name": "planfile-publication",
+          "paths": [
+            "src/monag/planfile_publication.py",
+            "tests/test_planfile_publication.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python -m pytest -q tests/test_planfile_publication.py"
+        ],
+        "evidence": "A diagnostic published to Planfile carries a D03 record that Observability accepts, when the incident owner and environment are configured."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python -m pytest -q tests/test_planfile_publication.py"
+        ],
+        "evidence": "Informational or undated observations and unconfigured hosts are published as before, without a record."
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "python -m pytest -q tests/test_planfile_publication.py"
+        ],
+        "evidence": "The deduplication key does not change and no model text enters the record."
+      }
+    ]
+  }
+}
