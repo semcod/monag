@@ -1,0 +1,86 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-184",
+  "summary": "Record declared drift incidents in URTLog",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-184/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/monag/cli.py",
+    "src/monag/drift_urtlog.py",
+    "tests/test_drift_urtlog.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "ecddf201c599c64fd9d1a39529715c8bfbcaff97",
+    "targetBranch": "main",
+    "outcome": "Declared drift incidents are visible in URTLog for the Heyasa incident connector",
+    "nonGoals": [
+      "A systemd unit or timer (infrastructure workstream).",
+      "Enabling anything on the host.",
+      "Changing the drift check or its record format."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 45,
+    "budgets": {
+      "maxAffectedComponents": 1,
+      "maxImplementationFiles": 3,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "A separate module turns an existing drift report into URTLog events with the record that drift.py already builds; the check itself stays read-only and the write is opt-in through --record.",
+      "components": [
+        {
+          "name": "drift-urtlog",
+          "paths": [
+            "src/monag/drift_urtlog.py",
+            "src/monag/cli.py",
+            "tests/test_drift_urtlog.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "monag drift --record"
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Stop passing --record or revert the ticket commit; written URTLog events stay as history."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python -m pytest -q tests/test_drift_urtlog.py"
+        ],
+        "evidence": "A mismatch of a fact with an incident declaration becomes a failed URTLog event of source monag with the shared incident record; a repeated check within half of the record's validity adds nothing, and a later match adds one resolved event with the same fingerprint."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python -m pytest -q tests/test_drift_urtlog.py"
+        ],
+        "evidence": "An unavailable copy, a fact without a declaration and a host without incident scope or URTLOG_STATE_DIR write nothing; drift without --record stays read-only."
+      }
+    ]
+  }
+}
