@@ -1,0 +1,14 @@
+[Unit]
+Description=Record declared Monag drift incidents in URTLog
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/monag/drift-urtlog.env
+# Quoted, so an unset variable fails instead of vanishing from the command line.
+ExecStartPre=/bin/sh -c 'test -x "$$MONAG_EXECUTABLE" && test -f "$$MONAG_DRIFT_SPEC" && test -d "$$URTLOG_STATE_DIR" && test -n "$$URTLOG_INCIDENT_OWNER" && test -n "$$URTLOG_INCIDENT_ENVIRONMENT"'
+ExecStart=/usr/bin/env -- ${MONAG_EXECUTABLE} --json drift --spec ${MONAG_DRIFT_SPEC} --record
+# Exit status 1 reports drift; the incident itself is in URTLog.
+SuccessExitStatus=1
+TimeoutStartSec=60s
+StandardOutput=journal
+StandardError=journal

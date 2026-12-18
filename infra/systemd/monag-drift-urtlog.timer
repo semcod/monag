@@ -1,0 +1,10 @@
+[Unit]
+Description=Record declared Monag drift incidents in URTLog every ten minutes
+
+[Timer]
+OnStartupSec=2min
+OnUnitInactiveSec=10min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target
