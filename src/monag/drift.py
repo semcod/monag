@@ -13,8 +13,11 @@ Sources (all read-only):
 - ``{"env": PATH, "key": K}``: ``K=V`` in a dotenv file;
 - ``{"quadlet": PATH, "key": K}``: ``Environment=K=V`` in a systemd/quadlet unit;
 - ``{"text": PATH, "key": K}``: alias of ``env`` for plain ``K=V`` files;
-- ``{"http": URL, "json": "a.b.c"}``: GET, then a dotted path into the JSON;
-- ``{"jsonfile": PATH, "json": "a.b.c"}``: the same dotted path into a JSON file.
+- ``{"http": URL, "json": "a.b.c"}``: GET, then a dotted path into the JSON
+  (or an RFC 6901 JSON Pointer when starting with ``/``, e.g.
+  ``"/configured/sensor.ai01.zero"``, for keys containing literal dots);
+- ``{"jsonfile": PATH, "json": "a.b.c"}``: the same dotted path or JSON Pointer
+  into a JSON file.
 
 File sources accept ``"ssh": "user@host"``; the file is read with ``cat``
 over SSH (BatchMode, no command other than ``cat``). ``"expect"`` on a copy
@@ -123,14 +126,22 @@ def _quadlet_value(text: str, key: str):
 
 
 def _json_path(payload, source: dict):
+    path = source.get('json', '')
+    if not path:
+        return payload
+    if path.startswith('/'):
+        # RFC 6901: unescape ~1 before ~0 so ~01 becomes ~1 rather than /.
+        parts = [part.replace('~1', '/').replace('~0', '~') for part in path[1:].split('/')]
+    else:
+        parts = path.split('.')
     value = payload
-    for part in source.get('json', '').split('.') if source.get('json') else []:
+    for part in parts:
         if isinstance(value, dict) and part in value:
             value = value[part]
         elif isinstance(value, list) and part.isdigit() and int(part) < len(value):
             value = value[int(part)]
         else:
-            raise SourceError(f'json path {source["json"]!r} not found')
+            raise SourceError(f'json path {path!r} not found')
     return value
 
 
