@@ -173,4 +173,5 @@
 | **ticket-186** | [`README.md`](./ticket-186/README.md) | - | - | - | - | - |
 | **ticket-187** | [`README.md`](./ticket-187/README.md) | - | - | - | - | - |
 | **ticket-188** | [`README.md`](./ticket-188/README.md) | - | - | - | - | - |
+| **ticket-189** | [`README.md`](./ticket-189/README.md) | - | - | - | - | - |
 <!-- AUTO:TICKET_INDEX:END -->

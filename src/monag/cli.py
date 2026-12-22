@@ -1108,6 +1108,7 @@ def main(argv=None):
                 dispatch_res = autodiagnosis.dispatch_tickets_to_planfile(
                     tickets, root=root, sprint=getattr(args, 'sprint', 'current'),
                     sync_github=getattr(args, 'sync_github', False),
+                    db=database,
                 )
                 if output_format == 'json':
                     print(json.dumps(dispatch_res, ensure_ascii=False, indent=2))

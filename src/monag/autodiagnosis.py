@@ -1498,9 +1498,21 @@ def sync_planfile_github(repo_path: Path) -> Dict[str, Any]:
         }
 
 
+def _dispatch_fingerprint(ticket: Dict[str, Any], target: str, code: str) -> str:
+    """Compute a stable deduplication fingerprint for a dispatched autodiagnosis ticket."""
+    source = ticket.get("source")
+    context = source.get("context") if isinstance(source, dict) else None
+    diag_ids = context.get("diagnostic_ids") if isinstance(context, dict) else None
+    if isinstance(diag_ids, list) and diag_ids and str(diag_ids[0]).strip():
+        return str(diag_ids[0]).strip()
+    title = str(ticket.get("title") or "").strip()
+    return hashlib.sha256(f"{target}:{code}:{title}".encode("utf-8")).hexdigest()
+
+
 def dispatch_tickets_to_planfile(tickets: List[Dict[str, Any]], root: Path,
                                  sprint: str = "current",
-                                 sync_github: bool = False) -> Dict[str, Any]:
+                                 sync_github: bool = False,
+                                 db: Optional[Any] = None) -> Dict[str, Any]:
     """Keep local dispatch compatible and route GitHub requests through Planfile."""
     if sync_github:
         from .planfile_publication import publish_diagnostics
@@ -1510,6 +1522,7 @@ def dispatch_tickets_to_planfile(tickets: List[Dict[str, Any]], root: Path,
     results: Dict[str, Any] = {
         "total_tickets": len(tickets),
         "dispatched": 0,
+        "skipped_dispatched": 0,
         "repositories_updated": [],
         "tickets_by_repo": {},
         "skipped_external_targets": [],
@@ -1589,7 +1602,18 @@ def dispatch_tickets_to_planfile(tickets: List[Dict[str, Any]], root: Path,
                         existing_titles.add(title)
 
         added_for_repo: List[str] = []
+        pending_records: List[Tuple[str, str, str, str, Dict[str, Any]]] = []
         for t in repo_tickets:
+            code = str(t.get("code") or "autodiagnosis")
+            fingerprint = _dispatch_fingerprint(t, target, code)
+            if db is not None:
+                try:
+                    from . import autodiag_store
+                    if autodiag_store.is_task_already_dispatched(db, target, code, fingerprint):
+                        results["skipped_dispatched"] += 1
+                        continue
+                except Exception:
+                    pass
             if t["title"] in existing_titles:
                 continue
 
@@ -1666,7 +1690,11 @@ def dispatch_tickets_to_planfile(tickets: List[Dict[str, Any]], root: Path,
                 existing_data["tickets"][ticket_id] = koru_ticket
 
             added_for_repo.append(ticket_id)
+            pending_records.append((ticket_id, target, code, fingerprint, task_entry))
             results["dispatched"] += 1
+
+        if not added_for_repo:
+            continue
 
         # Sort tasks according to Wellmanifest Priority tiers before saving sprint file
         existing_data["tasks"].sort(key=priority_sort_key)
@@ -1676,7 +1704,17 @@ def dispatch_tickets_to_planfile(tickets: List[Dict[str, Any]], root: Path,
             sprint_file.write_text(yaml.safe_dump(existing_data, sort_keys=False, allow_unicode=True))
             results["repositories_updated"].append(str(target_path))
             results["tickets_by_repo"][target] = added_for_repo
+            if db is not None and pending_records:
+                try:
+                    from . import autodiag_store
+                    for rec_task_id, rec_target, rec_code, rec_fp, rec_task in pending_records:
+                        autodiag_store.record_dispatched_task(
+                            db, rec_task_id, rec_target, rec_code, rec_fp, rec_task
+                        )
+                except Exception:
+                    pass
         except Exception as err:
+            results["dispatched"] -= len(pending_records)
             results["errors"].append(f"Failed to write {sprint_file}: {err}")
 
     return results
