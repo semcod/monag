@@ -1,0 +1,73 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-188",
+  "summary": "Add Python 3.11 marker to urtlog extra",
+  "workstream": "governance",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P2",
+    "origin": "regression"
+  },
+  "allowedPaths": [
+    "project/ticket-188/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "pyproject.toml"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "targetBranch": "main",
+    "acceptedBaseSha": "e44bca8a8d744d79f7be348f12cbf73a51c7c77b",
+    "outcome": "uv lock resolves cleanly across Python 3.10+ splits by scoping the optional urtlog extra to Python >=3.11.",
+    "complexity": "S",
+    "estimatedMinutes": 15,
+    "budgets": {
+      "maxImplementationFiles": 1,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "runtimeDependencies": [],
+    "nonGoals": [
+      "Raising project requires-python above 3.10.",
+      "Tracking uv.lock which is not versioned in Git."
+    ],
+    "architecture": {
+      "status": "accepted",
+      "decision": "Add python_version >= '3.11' marker to the optional urtlog dependency, matching goal/costs/pfix in the same file.",
+      "components": [
+        {
+          "name": "packaging-metadata",
+          "paths": [
+            "pyproject.toml"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "rollback": "Revert the commit to drop the environment marker.",
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      }
+    },
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "uv lock --dry-run",
+          "./project/governance-check.sh --base origin/main"
+        ],
+        "evidence": "uv lock succeeds across Python 3.10+ splits without changing requires-python."
+      }
+    ]
+  }
+}
