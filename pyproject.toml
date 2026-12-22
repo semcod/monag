@@ -27,7 +27,7 @@ urtlog = ["uritime-urtlog>=0.3.0"]
 [dependency-groups]
 test = [
     "pytest>=7",
-    "subactor-procache @ git+https://github.com/dockuri/procache.git@72538629383fdd74ef0d8f9744a5b889af6ba0db",
+    "procache>=0.2.0",
 ]
 
 [project.scripts]
