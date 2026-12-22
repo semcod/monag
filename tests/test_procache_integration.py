@@ -115,11 +115,20 @@ class TestProcacheIntegration:
 
     def test_rate_limit_triggers_cooldown(self, tmp_path):
         """HTTP 429 / secondary rate limits must trigger cooldown and prevent request storm."""
-        call_count = 0
+        api_calls = 0
+        rate_limit_calls = 0
 
         def fake_run(args, **kwargs):
-            nonlocal call_count
-            call_count += 1
+            nonlocal api_calls, rate_limit_calls
+            if list(args[:3]) == ["gh", "api", "rate_limit"]:
+                rate_limit_calls += 1
+                return subprocess.CompletedProcess(
+                    args=args,
+                    returncode=0,
+                    stdout='{"resources":{"core":{"remaining":0,"reset":9999999999}}}',
+                    stderr="",
+                )
+            api_calls += 1
             return subprocess.CompletedProcess(
                 args=args,
                 returncode=1,
@@ -128,17 +137,18 @@ class TestProcacheIntegration:
             )
 
         with mock.patch("subprocess.run", side_effect=fake_run):
-            # First call triggers 429 error and activates cooldown
+            # First call triggers 429 error and activates cooldown (procache may probe gh api rate_limit)
             out1, err1 = command(["gh", "pr", "list", "--repo", "semcod/test-repo", "--json", "number"])
             assert out1 == ""
             assert "secondary rate limit" in err1 or "429" in err1
-            assert call_count == 1
+            assert api_calls == 1
+            assert rate_limit_calls <= 1
 
             # Second call during cooldown fails locally without issuing new network request
             out2, err2 = command(["gh", "pr", "list", "--repo", "semcod/test-repo", "--json", "number"])
             assert out2 == ""
             assert "cooling down" in err2 or "failed" in err2
-            assert call_count == 1, "Subprocess must not be called during provider cooldown"
+            assert api_calls == 1, "Subprocess must not be called during provider cooldown"
 
     def test_disable_procache_environment_override(self, tmp_path):
         """Setting MONAG_DISABLE_PROCACHE=1 disables caching and falls back to normal subprocess."""
