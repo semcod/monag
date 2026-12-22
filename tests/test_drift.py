@@ -134,3 +134,30 @@ def test_cli_drift_without_any_spec_exits_2(tmp_path, monkeypatch):
         main(['--root', str(root), '--state-dir', str(tmp_path / 'state'), 'drift', '--json'])
     assert exc.value.code == 2
 
+
+def test_json_pointer_resolves_dotted_and_escaped_keys(tmp_path):
+    payload = {
+        'configured': {
+            'sensor.ai01.zero': 2.586018801,
+            'sensor.ai01.scale': 34.0,
+            'a/b': {'~1': 'escaped'},
+            '': 'empty-key',
+        },
+        'items': [{'value': 7}],
+    }
+    def fake_fetch(_url):
+        return payload
+
+    assert drift.read_source({'http': 'http://dn/cfg', 'json': '/configured/sensor.ai01.zero'}, fetch=fake_fetch) == '2.586018801'
+    assert drift.read_source({'http': 'http://dn/cfg', 'json': '/configured/sensor.ai01.scale'}, fetch=fake_fetch) == '34'
+    assert drift.read_source({'http': 'http://dn/cfg', 'json': '/configured/a~1b/~01'}, fetch=fake_fetch) == 'escaped'
+    assert drift.read_source({'http': 'http://dn/cfg', 'json': '/configured/'}, fetch=fake_fetch) == 'empty-key'
+    assert drift.read_source({'http': 'http://dn/cfg', 'json': '/items/0/value'}, fetch=fake_fetch) == '7'
+    with pytest.raises(drift.SourceError, match='not found'):
+        drift.read_source({'http': 'http://dn/cfg', 'json': 'configured.sensor.ai01.zero'}, fetch=fake_fetch)
+    with pytest.raises(drift.SourceError, match='not found'):
+        drift.read_source({'http': 'http://dn/cfg', 'json': '/configured/missing'}, fetch=fake_fetch)
+    json_path = tmp_path / 'cfg.json'
+    json_path.write_text(json.dumps(payload))
+    assert drift.read_source({'jsonfile': str(json_path), 'json': '/configured/sensor.ai01.zero'}) == '2.586018801'
+
