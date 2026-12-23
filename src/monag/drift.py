@@ -13,8 +13,11 @@ Sources (all read-only):
 - ``{"env": PATH, "key": K}``: ``K=V`` in a dotenv file;
 - ``{"quadlet": PATH, "key": K}``: ``Environment=K=V`` in a systemd/quadlet unit;
 - ``{"text": PATH, "key": K}``: alias of ``env`` for plain ``K=V`` files;
-- ``{"http": URL, "json": "a.b.c"}``: GET, then a dotted path into the JSON;
-- ``{"jsonfile": PATH, "json": "a.b.c"}``: the same dotted path into a JSON file.
+- ``{"http": URL, "json": "a.b.c"}``: GET, then a dotted path into the JSON
+  (or an RFC 6901 JSON Pointer when starting with ``/``, e.g.
+  ``"/configured/sensor.ai01.zero"``, for keys containing literal dots);
+- ``{"jsonfile": PATH, "json": "a.b.c"}``: the same dotted path or JSON Pointer
+  into a JSON file.
 
 File sources accept ``"ssh": "user@host"``; the file is read with ``cat``
 over SSH (BatchMode, no command other than ``cat``). ``"expect"`` on a copy
@@ -23,18 +26,24 @@ derive a different representation (for example a status string).
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import shlex
 import subprocess
 import urllib.request
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 SCHEMA = 'monag.ssot-drift/v1'
 FILE_KINDS = ('oql', 'env', 'quadlet', 'text', 'jsonfile')
 HTTP_TIMEOUT = 8
 SSH_TIMEOUT = 15
+FINDING_SCHEMA = 'subactor.diagnostic-finding/v1'
+FINDING_TTL = timedelta(hours=1)
+_KEY = re.compile(r'[a-z][a-z0-9_.-]{0,99}')
+_REPO = re.compile(r'[a-z0-9][a-z0-9_.-]{0,99}/[a-z0-9][a-z0-9_.-]{0,99}')
 
 
 def resolve_spec_path(explicit: Path | None = None, *, root: Path | None = None,
@@ -117,14 +126,22 @@ def _quadlet_value(text: str, key: str):
 
 
 def _json_path(payload, source: dict):
+    path = source.get('json', '')
+    if not path:
+        return payload
+    if path.startswith('/'):
+        # RFC 6901: unescape ~1 before ~0 so ~01 becomes ~1 rather than /.
+        parts = [part.replace('~1', '/').replace('~0', '~') for part in path[1:].split('/')]
+    else:
+        parts = path.split('.')
     value = payload
-    for part in source.get('json', '').split('.') if source.get('json') else []:
+    for part in parts:
         if isinstance(value, dict) and part in value:
             value = value[part]
         elif isinstance(value, list) and part.isdigit() and int(part) < len(value):
             value = value[int(part)]
         else:
-            raise SourceError(f'json path {source["json"]!r} not found')
+            raise SourceError(f'json path {path!r} not found')
     return value
 
 
@@ -188,6 +205,13 @@ def load_spec(path: Path) -> dict:
     for fact in spec['facts']:
         if not isinstance(fact.get('owner'), dict) or not isinstance(fact.get('copies'), list):
             raise ValueError(f'fact {fact["id"]}: owner object and copies list are required')
+        incident = fact.get('incident')
+        if incident is not None and not (
+            isinstance(incident, dict) and set(incident) == {'repository', 'resource', 'cause'}
+            and _REPO.fullmatch(str(incident['repository']))
+            and _KEY.fullmatch(str(incident['resource'])) and _KEY.fullmatch(str(incident['cause']))
+        ):
+            raise ValueError(f'fact {fact["id"]}: incident needs repository, resource and cause')
         # Relative local paths resolve against the specification's directory.
         for source in [fact['owner'], *fact['copies']]:
             if not source.get('ssh'):
@@ -195,8 +219,43 @@ def load_spec(path: Path) -> dict:
     return spec
 
 
-def check(spec: dict, *, reader=None, fetch=None) -> dict:
+def _ni(*values) -> str:
+    # Observability canonical(): equal to JSON.stringify for these values.
+    encoded = json.dumps(list(values), ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+    return 'ni:///sha-256;' + hashlib.sha256(encoded.encode()).hexdigest()
+
+
+def diagnostic_finding(incident: dict, fact_id: str, copy: dict, at: datetime) -> dict | None:
+    """Shared D03 incident record for a declared fact whose copy mismatches, or None.
+
+    Owner and environment come from URTLOG_INCIDENT_OWNER and
+    URTLOG_INCIDENT_ENVIRONMENT, as in uritime/urtlog and semcod/diagit.
+    expected/observed use only the declared resource and cause, so another
+    monitor (diagit: lock-file/pin-drift) reporting the same conflict gives the
+    same fingerprint (subactor/observability incident-evidence.mjs).
+    """
+    owner = os.environ.get('URTLOG_INCIDENT_OWNER', '')
+    environment = os.environ.get('URTLOG_INCIDENT_ENVIRONMENT', '')
+    if not (_KEY.fullmatch(owner) and _KEY.fullmatch(environment)):
+        return None
+    resource, cause = incident['resource'], incident['cause']
+    stamp = at.astimezone(UTC)
+    return {
+        'schema': FINDING_SCHEMA, 'producer': 'monag', 'repository': incident['repository'],
+        'owner': owner, 'environment': environment, 'resource': resource, 'cause': cause,
+        'impact': 'normal', 'next_action': 'reconcile-' + resource,
+        'observed_at': stamp.strftime('%Y-%m-%dT%H:%M:%S.%fZ'),
+        'valid_until': (stamp + FINDING_TTL).strftime('%Y-%m-%dT%H:%M:%S.%fZ'),
+        'occurrence': _ni(fact_id, copy['name'], stamp.isoformat()),
+        'evidence': _ni(fact_id, copy['source'], copy['expected'], copy['observed']),
+        'trace': _ni(fact_id, copy['source']),
+        'expected': _ni(resource, 'no-finding'), 'observed': _ni(resource, cause),
+    }
+
+
+def check(spec: dict, *, reader=None, fetch=None, now: datetime | None = None) -> dict:
     """Compare every copy with its owner; never writes anything."""
+    at = now or datetime.now(UTC)
     facts = []
     counts = {'match': 0, 'mismatch': 0, 'unavailable': 0}
     for fact in spec['facts']:
@@ -219,8 +278,13 @@ def check(spec: dict, *, reader=None, fetch=None) -> dict:
                 else:
                     state = 'match' if observed == expected else 'mismatch'
             counts[state] += 1
-            copies.append({'name': name, 'source': describe(copy), 'expected': expected,
-                           'observed': observed, 'state': state, 'error': error})
+            row = {'name': name, 'source': describe(copy), 'expected': expected,
+                   'observed': observed, 'state': state, 'error': error}
+            if state == 'mismatch' and fact.get('incident'):
+                finding = diagnostic_finding(fact['incident'], fact['id'], row, at)
+                if finding is not None:
+                    row['diagnostic_finding'] = finding
+            copies.append(row)
         facts.append({'id': fact['id'], 'description': fact.get('description', ''),
                       'owner': describe(fact['owner']), 'owner_value': owner_value,
                       'owner_error': owner_error, 'copies': copies})

@@ -22,12 +22,12 @@ dev = ["build>=1,<2", "twine>=6,<7", "setuptools>=77.0.3",
     "costs>=0.1.53; python_version >= '3.9'",
     "pfix>=0.1.60; python_version >= '3.10'",
 ]
-urtlog = ["uritime-urtlog>=0.3.0"]
+urtlog = ["uritime-urtlog>=0.3.0; python_version >= '3.11'"]
 
 [dependency-groups]
 test = [
     "pytest>=7",
-    "subactor-procache @ git+https://github.com/dockuri/procache.git@72538629383fdd74ef0d8f9744a5b889af6ba0db",
+    "procache>=0.2.0",
 ]
 
 [project.scripts]

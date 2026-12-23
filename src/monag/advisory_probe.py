@@ -9,14 +9,16 @@ import sqlite3
 import time
 
 
-ROUTE = "subllm://decision/d1_3b/fact-review"
+ROUTE = "subllm://decision/d1_2b/fact-review"
+# Journal compatibility only. Neither route is invoked by this read-only probe.
+FACT_ROUTES = (ROUTE, "subllm://decision/d1_3b/fact-review")
 MAX_EPISODES = 32
 OPEN_EPISODES = """
     SELECT e.event_id FROM events e
     WHERE e.owner_principal = ? AND e.source = 'reflex-check' AND e.summary = 'opened' AND e.status = 'failed'
       AND NOT EXISTS (
         SELECT 1 FROM events a WHERE a.event_id = 'fact-advice-' || e.event_id AND a.owner_principal = e.owner_principal
-          AND a.causation_id = e.event_id AND a.uri_raw = ? AND a.source = 'oqllm-fact-advice' AND a.status = 'succeeded')
+          AND a.causation_id = e.event_id AND a.uri_raw IN (?, ?) AND a.source = 'oqllm-fact-advice' AND a.status = 'succeeded')
       AND NOT EXISTS (
         SELECT 1 FROM events r WHERE r.causation_id = e.event_id AND r.owner_principal = e.owner_principal
           AND r.run_id = e.run_id AND r.source = e.source AND r.summary = 'recovered' AND r.status = 'succeeded')
@@ -41,10 +43,10 @@ def _metadata(raw):
 def _episode_alert(conn, principal, episode, now_us):
     start = conn.execute("""
         SELECT at_us, event_id, record_json FROM events
-        WHERE run_id = ? AND owner_principal = ? AND uri_raw = ? AND source = 'oqllm-fact-attempt'
+        WHERE run_id = ? AND owner_principal = ? AND uri_raw IN (?, ?) AND source = 'oqllm-fact-attempt'
           AND status = 'started' AND causation_id = ?
         ORDER BY at_us DESC, seq DESC LIMIT 1
-        """, (episode, principal, ROUTE, episode)).fetchone()
+        """, (episode, principal, *FACT_ROUTES, episode)).fetchone()
     cause = f"oqllm-advice-{episode}"
     if start is None:
         return _alert(cause, "OQLLM advisory attempt unverified", f"Episode {episode} has no recorded start.",
@@ -57,11 +59,11 @@ def _episode_alert(conn, principal, episode, now_us):
     # Retain a confirmed failure while a later attempt is in flight.
     failure = conn.execute("""
         SELECT f.causation_id, f.record_json FROM events f JOIN events s ON s.event_id = f.causation_id
-        WHERE f.run_id = ? AND f.owner_principal = ? AND f.uri_raw = ? AND f.source = 'oqllm-fact-attempt'
+        WHERE f.run_id = ? AND f.owner_principal = ? AND f.uri_raw IN (?, ?) AND f.source = 'oqllm-fact-attempt'
           AND f.status = 'failed' AND s.run_id = f.run_id AND s.causation_id = f.run_id AND s.uri_raw = f.uri_raw
           AND s.owner_principal = f.owner_principal AND s.source = f.source AND s.status = 'started'
         ORDER BY f.at_us DESC, f.seq DESC LIMIT 1
-        """, (episode, principal, ROUTE)).fetchone()
+        """, (episode, principal, *FACT_ROUTES)).fetchone()
     retry = None
     if failure is not None and failure["causation_id"] == start["event_id"]:
         result = _metadata(failure["record_json"])
@@ -103,7 +105,7 @@ def probe_fact_advisories(timeout: float) -> list[dict]:
             conn.row_factory = sqlite3.Row
             conn.set_progress_handler(lambda: int(time.monotonic() >= end), 1000)
             conn.execute("BEGIN")
-            episodes = conn.execute(OPEN_EPISODES, (principal, ROUTE, MAX_EPISODES + 1)).fetchall()
+            episodes = conn.execute(OPEN_EPISODES, (principal, *FACT_ROUTES, MAX_EPISODES + 1)).fetchall()
             if not episodes and not conn.execute(
                 "SELECT 1 FROM events WHERE owner_principal = ? AND source = 'reflex-check' LIMIT 1", (principal,)
             ).fetchone():

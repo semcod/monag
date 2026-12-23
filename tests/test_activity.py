@@ -262,6 +262,56 @@ class ActivityTests(unittest.TestCase):
         self.assertEqual(child.returncode, 143, err)
         self.assertEqual(task_records(state, self.root)[0]['status'], 'failed')
 
+    def test_short_history_is_partial_not_covered(self):
+        state = self.root / 'state'
+        now = 1_000_000.0
+
+        def store(*ages):
+            conn = connect(state)
+            conn.execute('DELETE FROM events')
+            conn.executemany("INSERT INTO events(observed, scope, kind, payload) VALUES (?, 'scope', 'commit_observed', '{}')",
+                             [(now - age,) for age in ages])
+            conn.commit()
+            conn.close()
+            return coverage(state, hours=12, now=now)
+
+        # 33 minutes of history in a 12-hour window (PLF-34934).
+        cov = store(35 * 60, 2 * 60)
+        self.assertEqual(cov['coverage_status'], 'partial')
+        self.assertTrue(cov['coverage_available'])
+        self.assertFalse(cov['fleet_health_established'])
+        self.assertEqual(cov['history_start'], now - 35 * 60)
+        self.assertEqual(cov['covered_seconds'], 33 * 60)
+        self.assertAlmostEqual(cov['covered_ratio'], 33 / 720, places=4)
+
+        # History older than the window that stopped early is partial as well.
+        cov = store(20 * 3600, 8 * 3600)
+        self.assertEqual(cov['coverage_status'], 'partial')
+        self.assertAlmostEqual(cov['covered_ratio'], 4 / 12, places=4)
+
+        cov = store(20 * 3600, 10 * 60)
+        self.assertEqual(cov['coverage_status'], 'covered')
+        self.assertTrue(cov['fleet_health_established'])
+
+    def test_cli_history_reports_partial_window(self):
+        state = self.root / 'state'
+        conn = connect(state)
+        now = time.time()
+        conn.executemany("INSERT INTO events(observed, scope, kind, payload) VALUES (?, 'scope', 'commit_observed', '{}')",
+                         [(now - 1800,), (now - 60,)])
+        conn.commit()
+        conn.close()
+        env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[1] / 'src'))
+        cmd = [sys.executable, '-m', 'monag', '--root', str(self.root), '--state-dir', str(state), '--plain', 'history', '--hours', '12']
+        out = subprocess.run(cmd + ['--coverage'], capture_output=True, text=True, env=env, check=False)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn('Coverage: partial', out.stdout)
+        self.assertIn('Window covered: 4.0% of 12.0h', out.stdout)
+        out = subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn('[WARNING] Partial history: 4.0%', out.stdout)
+        self.assertIn('[NOTE] Task telemetry missing', out.stdout)
+
     def test_coverage_distinguishes_unavailable_empty_gaps_and_telemetry(self):
         state = self.root / 'state'
         # 1. Store unavailable

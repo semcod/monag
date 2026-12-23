@@ -247,6 +247,57 @@ class TestPlanfileDispatchAndKoruIntegration(unittest.TestCase):
         self.assertEqual(len(sprint_data2["tasks"]), 1)
         self.assertEqual(len(sprint_data2["sprint"]["tickets"]), 1)
 
+    def test_dispatch_tickets_records_and_deduplicates_in_autodiag_store(self):
+        from unittest.mock import patch
+        from monag import autodiag_store
+
+        repo_dir = self.root / "subactor" / "runtime"
+        repo_dir.mkdir(parents=True)
+        subprocess.run(["git", "-C", str(repo_dir), "init"], check=True, capture_output=True)
+
+        db_path = self.root / "autodiagnosis.sqlite3"
+        db = autodiag_store.connect(db_path=db_path)
+        self.addCleanup(db.close)
+
+        tickets = [
+            {
+                "title": "[subactor/runtime] fix: resolve uncommitted artifacts",
+                "description": "## Context\nTest",
+                "target_repo": "subactor/runtime",
+                "code": "DIRTY_TREE",
+                "priority": "high",
+                "source": {"context": {"diagnostic_ids": ["diag-001"]}},
+            }
+        ]
+
+        res = autodiagnosis.dispatch_tickets_to_planfile(tickets, root=self.root, sprint="current", db=db)
+        self.assertEqual(res["dispatched"], 1)
+        self.assertEqual(res["skipped_dispatched"], 0)
+        self.assertTrue(autodiag_store.is_task_already_dispatched(db, "subactor/runtime", "DIRTY_TREE", "diag-001"))
+
+        # Even into a different sprint YAML, dispatched_tasks deduplicates by fingerprint.
+        res2 = autodiagnosis.dispatch_tickets_to_planfile(tickets, root=self.root, sprint="next", db=db)
+        self.assertEqual(res2["dispatched"], 0)
+        self.assertEqual(res2["skipped_dispatched"], 1)
+        self.assertFalse((repo_dir / ".planfile" / "sprints" / "next.yaml").exists())
+
+        # Failed sprint write must neither count as dispatched nor persist a dispatched_tasks row.
+        other_ticket = [
+            {
+                "title": "[subactor/runtime] fix: failed write",
+                "description": "Write failure check",
+                "target_repo": "subactor/runtime",
+                "code": "WRITE_FAIL",
+                "priority": "normal",
+                "source": {"context": {"diagnostic_ids": ["diag-002"]}},
+            }
+        ]
+        with patch("pathlib.Path.write_text", side_effect=OSError("disk full")):
+            res3 = autodiagnosis.dispatch_tickets_to_planfile(other_ticket, root=self.root, sprint="current", db=db)
+        self.assertEqual(res3["dispatched"], 0)
+        self.assertEqual(len(res3["errors"]), 1)
+        self.assertFalse(autodiag_store.is_task_already_dispatched(db, "subactor/runtime", "WRITE_FAIL", "diag-002"))
+
     def test_planfile_github_sync_and_koru_queue_contracts(self):
         repo_dir = self.root / "semcod" / "mcp"
         repo_dir.mkdir(parents=True)

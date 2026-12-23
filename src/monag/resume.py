@@ -70,6 +70,11 @@ def imported_record_evidence(key, item):
     return evidence
 
 
+# A day of archived tickets can be larger than the active list: semcod/koru has files of 7 to 9 MB.
+ACTIVE_READ_LIMIT = 5_000_000
+HISTORY_READ_LIMIT = 20_000_000
+
+
 class PlanfileDiagnostic(str):
     """Diagnostic message preserving file, ticket, checkout, and historical context."""
 
@@ -127,8 +132,14 @@ def planfile(path):
         sources.append(str(file))
         try:
             st = file.stat()
-            if st.st_size > 5_000_000:
-                raise ValueError('file exceeds 5 MB read limit')
+            limit = HISTORY_READ_LIMIT if file.stem.startswith(('history-', 'archive-')) else ACTIVE_READ_LIMIT
+            if st.st_size > limit:
+                finding = f'file exceeds the {limit // 1_000_000} MB read limit'
+                errors.append(PlanfileDiagnostic(
+                    f'{file}: {finding}', file=file, checkout=path, finding=finding,
+                    kind='file_error', historical=limit == HISTORY_READ_LIMIT,
+                ))
+                continue
             data = _load_planfile_yaml_cached(str(file), st.st_mtime_ns)
             if not isinstance(data, dict):
                 raise ValueError('expected a mapping')

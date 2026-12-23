@@ -1,0 +1,74 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-196",
+  "summary": "Enable enqueue_on_done in monag github.planfile.yaml",
+  "workstream": "integration",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-196/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    ".planfile/github.planfile.yaml"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "9ce0dc043bbda68158e350dc74b6373e4857eeca",
+    "targetBranch": "main",
+    "outcome": "Enable integrations.github.sync.enqueue_on_done in .planfile/github.planfile.yaml to resolve GOV-PLANFILE-SYNC-002.",
+    "nonGoals": [
+      "Modifying .governance/manifest.json or managed standard-adoption projections.",
+      "Changing Planfile ticket state or runtime sync workers."
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 1,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Add sync.enqueue_on_done: true under integrations.github in .planfile/github.planfile.yaml within the integration workstream.",
+      "components": [
+        {
+          "name": "planfile-github-config",
+          "paths": [
+            ".planfile/github.planfile.yaml"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket commit to remove sync.enqueue_on_done from .planfile/github.planfile.yaml."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 .governance/standard_pack_check.py --root . --format json",
+          "./project/governance-check.sh --base origin/main",
+          "pytest -q tests/test_catalog.py tests/test_day_window.py"
+        ],
+        "evidence": ".planfile/github.planfile.yaml declares integrations.github.sync.enqueue_on_done: true, standard_pack_check returns ok=true, governance-check passes with 0 errors, and pytest passes."
+      }
+    ]
+  }
+}

@@ -34,3 +34,32 @@ service to finish. Parse the snapshot, verify its `monag.resume/v1` schema,
 workspace root and fresh observation timestamp, then inspect the expected
 project. Monag replaces the complete document atomically. The unit sends
 standard output to null so subsequent service commands cannot truncate it.
+
+## Drift incidents in URTLog
+
+`monag-drift-urtlog.timer` runs `monag drift --record` ten minutes after each
+run. A copy that differs from its owner, on a fact with an `incident`
+declaration, becomes a failed URTLog event carrying the shared incident
+record. Repeating the same drift renews it only after half of the record's
+validity. A later match records it as resolved. The Heyasa incident connector
+reads these events.
+
+Copy `drift-urtlog.env.example` to `~/.config/monag/drift-urtlog.env`. Set the
+Monag executable, the drift specification and the URTLog journal directory.
+The incident owner and environment come from that file or from the user
+manager environment. The unit stops before Monag starts when any of them is
+missing. Exit status 1 means drift was found, which the unit treats as a
+successful run.
+
+The timer is not enabled by these files. Install both units for the user,
+run the service once and read its report, then start the timer.
+
+```sh
+systemctl --user daemon-reload
+systemctl --user start monag-drift-urtlog.service
+journalctl --user -u monag-drift-urtlog.service -o cat
+systemctl --user enable --now monag-drift-urtlog.timer
+```
+
+To roll back, run `systemctl --user disable --now monag-drift-urtlog.timer`
+and remove the two units. Events already written stay in URTLog as history.

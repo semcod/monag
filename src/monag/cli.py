@@ -266,6 +266,8 @@ def main(argv=None):
     drift_parser.add_argument('--spec', type=Path, default=None,
                               help='monag.ssot-drift/v1 JSON specification (defaults to $MONAG_DRIFT_SPEC, '
                                    '~/.config/monag/drift.json, <root>/.monag/drift.json, or <state-dir>/drift.json)')
+    drift_parser.add_argument('--record', action='store_true',
+                              help='write declared incidents to URTLog ($URTLOG_STATE_DIR); the check itself stays read-only')
     doctor_parser = sub.add_parser('doctor', parents=[common_sub_parser], help='diagnose dependencies, worktrees, and process visibility')
     doctor_parser.add_argument('--fix', action='store_true', help='automatically prune orphaned worktrees, remove merged ticket branches, and run housekeeping')
     doctor_parser.add_argument('--safe-fix', dest='safe_fix', action='store_true', help='safely prune merged/clean worktrees and branches conforming to Wellmanifest Worktrees v5')
@@ -467,7 +469,7 @@ def main(argv=None):
     autodiagnose_parser.add_argument('--feed-planfile', '--dispatch', dest='feed_planfile', action='store_true',
                                      help='directly write synthesized tickets into target projects .planfile/sprints storage')
     autodiagnose_parser.add_argument('--sync-github', action='store_true', default=False,
-                                     help='synchronize dispatched Planfile tickets to GitHub Issues via planfile sync github')
+                                     help='publish through repository endpoints in MONAG_PLANFILE_PUBLICATION_ROUTES (JSON)')
     autodiagnose_parser.add_argument('--sprint', default='current',
                                      help='target sprint for --feed-planfile (default: current)')
     autodiagnose_parser.add_argument('--budget-seconds', type=float, default=None,
@@ -594,7 +596,11 @@ def main(argv=None):
                 parser.error('drift requires --spec PATH or an existing default spec '
                              '($MONAG_DRIFT_SPEC, ~/.config/monag/drift.json, <root>/.monag/drift.json, '
                              '<state-dir>/drift.json)')
-            report = drift.check(drift.load_spec(spec_path))
+            spec = drift.load_spec(spec_path)
+            report = drift.check(spec)
+            if getattr(args, 'record', False):
+                from .drift_urtlog import record_drift
+                report['urtlog'] = record_drift(spec, report, os.environ.get('URTLOG_STATE_DIR', '').strip())
             if output_format == 'json':
                 print(json.dumps(report, indent=2, ensure_ascii=False))
             else:
@@ -630,6 +636,9 @@ def main(argv=None):
                     lines = [
                         f"Store: {cov['store_status']}",
                         f"Coverage: {cov['coverage_status']}",
+                        f"Window covered: {cov['covered_ratio']:.1%} of {cov['window_hours']}h",
+                        f"History start: {cov['history_start_iso'] or 'none'}",
+                        f"History end: {cov['latest_observed_iso'] or 'none'}",
                         f"Fleet health established: {cov['fleet_health_established']}",
                         f"Activity: {cov['activity_status']}",
                         f"Task telemetry: {cov['task_telemetry_status']}",
@@ -653,7 +662,9 @@ def main(argv=None):
                         header.append(f"[UNAVAILABLE] Historical coverage unavailable for {cov['window_hours']}h window (store={cov['store_status']}, window_events={cov['window_events']}).")
                     elif cov['observation_gap']:
                         header.append(f"[WARNING] Observation gap detected: latest sample is {cov['last_sample_age_seconds']}s old (exceeds window of {cov['window_hours']}h).")
-                    elif cov['task_telemetry_status'] in ('missing', 'zero_tasks') and cov['total_events'] > 0:
+                    elif cov['coverage_status'] == 'partial':
+                        header.append(f"[WARNING] Partial history: {cov['covered_ratio']:.1%} of the {cov['window_hours']}h window ({cov['history_start_iso']} to {cov['latest_observed_iso']}).")
+                    if cov['coverage_available'] and cov['task_telemetry_status'] in ('missing', 'zero_tasks'):
                         header.append(f"[NOTE] Task telemetry {cov['task_telemetry_status']}: {cov['total_events']} events, 0 tasks recorded.")
                     lines = header + [event_line(e) for e in data]
                     print('\n'.join(lines) if lines else 'No recorded observations (coverage unavailable).')
@@ -1102,6 +1113,7 @@ def main(argv=None):
                 dispatch_res = autodiagnosis.dispatch_tickets_to_planfile(
                     tickets, root=root, sprint=getattr(args, 'sprint', 'current'),
                     sync_github=getattr(args, 'sync_github', False),
+                    db=database,
                 )
                 if output_format == 'json':
                     print(json.dumps(dispatch_res, ensure_ascii=False, indent=2))
@@ -1110,8 +1122,9 @@ def main(argv=None):
                     for repo, tids in dispatch_res.get('tickets_by_repo', {}).items():
                         print(f"  {repo}: {', '.join(tids)}")
                     for sync_item in dispatch_res.get('github_sync', []):
-                        status_str = "OK" if sync_item.get("ok") else f"FAILED ({sync_item.get('error') or sync_item.get('stderr')})"
-                        print(f"  GitHub Sync ({Path(sync_item['target']).name}): {status_str}")
+                        route = sync_item.get("target", "unresolved")
+                        evidence = sync_item.get("url") or sync_item.get("ticket_id") or sync_item.get("error", "")
+                        print(f"  GitHub ({route}): {sync_item['state']} {evidence}".rstrip())
                     for err in dispatch_res.get('errors', []):
                         print(f"  ERROR: {err}", file=sys.stderr)
                 return 0 if not dispatch_res.get('errors') else 1
