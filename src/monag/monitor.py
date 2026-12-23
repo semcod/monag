@@ -10,6 +10,7 @@ import time
 
 from .agents import ALIASES, identify
 from .cache import run_cached_gh
+from .resources import host_pressure
 from .urtlog_bridge import record_monag_snapshot
 
 AGENTS = set(ALIASES)
@@ -590,7 +591,14 @@ def snapshot(root, state_dir, depth=2, since='24 hours ago', github=False, cache
             'repositories_deferred': 0 if agents_only else int(state.get('repositories_deferred', 0)),
             'tasks': tasks, 'github': sorted(events, key=lambda e: e['updatedAt'], reverse=True),
             'errors': errors, 'inaccessible_processes': denied,
+            'host': host_pressure(),
             'duration_seconds': round(time.monotonic() - start, 2)}
     if os.environ.get('URTLOG_STATE_DIR'):
         record_monag_snapshot(result)
+    try:
+        from .uribus_sink import emit_snapshot_to_uribus
+
+        emit_snapshot_to_uribus(result)
+    except Exception:  # noqa: BLE001 - telemetry must never break a status snapshot
+        pass
     return result
