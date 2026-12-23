@@ -34,10 +34,10 @@ change to the repository scan deadline.
 
 ## Session authorization
 
-SESSION_EXECUTION_AUTHORIZATION: on 2026-12-11 the user asked ("zbadaj co
-powoduje tak szybkie zajmowanie zasobów na bazie monag, reflex, hostguard,
-fixos i zaktualizuj, popraw projekty, które mają za zadanie chronić PC przed
-nagłym zawieszeniem na skutek braku zasobów").
+SESSION_EXECUTION_AUTHORIZATION: on 2026-12-11 the owner asked to find what uses
+up the memory of the workstation and to improve the projects that protect it.
+On 2026-12-23 the owner approved bringing these commits to `main`; the idle
+ticket was taken over with `idle_takeover.py`.
 
 ## Tracking boundary
 
