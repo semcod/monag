@@ -2,6 +2,8 @@ integrations:
   github:
     repo: semcod/monag
     default_labels:
-      - planfile
-      - managed
-      - wellmanifest
+    - planfile
+    - managed
+    - wellmanifest
+    sync:
+      enqueue_on_done: true
