@@ -77,6 +77,9 @@ def history_markdown(events, coverage=None):
             gap_h = (coverage.get('last_sample_age_seconds') or 0) / 3600
             parts.append(f"> [!WARNING] Observation gap detected: last sample observed {gap_h:.1f}h ago ({coverage.get('latest_observed_iso')}). "
                          f"No events in the selected {coverage.get('window_hours')}h window due to a monitoring gap.\n\n")
+        if coverage.get('coverage_status') == 'partial':
+            parts.append(f"> [!WARNING] Partial history: {coverage.get('covered_ratio', 0):.1%} of the {coverage.get('window_hours')}h window "
+                         f"({coverage.get('history_start_iso')} to {coverage.get('latest_observed_iso')}).\n\n")
         if coverage.get('task_telemetry_status') == 'missing':
             parts.append(f"> [!NOTE] Task telemetry missing: 0 task records in store ({coverage.get('total_events', 0)} total events recorded).\n\n")
         parts.append(f"**Coverage**: Store: {coverage.get('store_status')} ({coverage.get('total_events', 0)} total events) · "

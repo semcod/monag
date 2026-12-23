@@ -155,8 +155,17 @@ def _record_snapshot(state_dir, data, retention_days):
     return events
 
 
+# Below this share of the window the history is reported as partial. The margin
+# leaves room for the normal delay between two samples.
+FULL_COVERAGE_RATIO = 0.9
+
+
 def coverage(state_dir, hours=24, now=None):
-    """Compute history coverage, observation gaps, and task telemetry status."""
+    """Compute history coverage, observation gaps, and task telemetry status.
+
+    ``covered`` requires stored history for most of the window. Events in the
+    window alone only prove that some of it was observed.
+    """
     path = Path(state_dir) / 'history.sqlite3'
     now_ts = time.time() if now is None else float(now)
     window_start = now_ts - float(hours) * 3600
@@ -168,6 +177,10 @@ def coverage(state_dir, hours=24, now=None):
             'coverage_available': False,
             'fleet_health_established': False,
             'total_events': 0,
+            'history_start': None,
+            'history_start_iso': None,
+            'covered_seconds': 0.0,
+            'covered_ratio': 0.0,
             'latest_observed': None,
             'latest_observed_iso': None,
             'last_sample_age_seconds': None,
@@ -189,6 +202,7 @@ def coverage(state_dir, hours=24, now=None):
     try:
         row = db.execute('SELECT COUNT(*), MIN(observed), MAX(observed) FROM events').fetchone()
         total_events = row[0] if row else 0
+        history_start = row[1] if row else None
         latest_observed = row[2] if row and row[2] is not None else None
 
         if total_events == 0 or latest_observed is None:
@@ -198,6 +212,10 @@ def coverage(state_dir, hours=24, now=None):
                 'coverage_available': False,
                 'fleet_health_established': False,
                 'total_events': 0,
+                'history_start': None,
+                'history_start_iso': None,
+                'covered_seconds': 0.0,
+                'covered_ratio': 0.0,
                 'latest_observed': None,
                 'latest_observed_iso': None,
                 'last_sample_age_seconds': None,
@@ -218,6 +236,10 @@ def coverage(state_dir, hours=24, now=None):
         last_sample_age = round(now_ts - latest_observed, 1)
         from datetime import datetime, timezone
         latest_iso = datetime.fromtimestamp(latest_observed, timezone.utc).isoformat()
+        start_iso = datetime.fromtimestamp(history_start, timezone.utc).isoformat()
+        window_seconds = float(hours) * 3600
+        covered_seconds = max(0.0, min(latest_observed, now_ts) - max(history_start, window_start))
+        covered_ratio = min(1.0, covered_seconds / window_seconds) if window_seconds > 0 else 0.0
 
         w_row = db.execute('SELECT COUNT(*) FROM events WHERE observed >= ?', (window_start,)).fetchone()
         window_events = w_row[0] if w_row else 0
@@ -271,15 +293,19 @@ def coverage(state_dir, hours=24, now=None):
             coverage_available = False
         else:
             activity_status = 'active'
-            coverage_status = 'covered'
+            coverage_status = 'covered' if covered_ratio >= FULL_COVERAGE_RATIO else 'partial'
             coverage_available = True
 
         return {
             'store_status': 'available',
             'coverage_status': coverage_status,
             'coverage_available': coverage_available,
-            'fleet_health_established': coverage_available,
+            'fleet_health_established': coverage_status == 'covered',
             'total_events': total_events,
+            'history_start': history_start,
+            'history_start_iso': start_iso,
+            'covered_seconds': round(covered_seconds, 1),
+            'covered_ratio': round(covered_ratio, 4),
             'latest_observed': latest_observed,
             'latest_observed_iso': latest_iso,
             'last_sample_age_seconds': last_sample_age,
