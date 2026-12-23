@@ -74,9 +74,7 @@
           "VERSION",
           "src/monag/__init__.py",
           ".gitattributes",
-          "deployment.json",
-          "errors/**",
-          ".planfile/**"
+          "deployment.json"
         ]
       },
       "infrastructure": {

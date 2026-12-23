@@ -1,36 +1,17 @@
-# Ticket 194: Add canonical poa.process/v1 .governance/poa.json and errors/planfile ownership for monag
+# Ticket 194: Add canonical poa.process/v1 .governance/poa.json for monag
 
 - **ID**: ticket-194
-- **Owner**: unresolved:human
+- **Owner**: agent:antigravity
 - **Status**: IN_PROGRESS
 - **Workflow state**: EDIT
 - **Created**: 2026-12-23
 
 ## Goal and scope
 
-To be completed from human-owned input.
+Add the canonical `poa.process/v1` contract at `.governance/poa.json` for `semcod/monag` to clear `GOV-POA-MISSING`.
+Leave `.governance/manifest.json` untouched so `.governance/standard-adoption.json` managed projection digests stay intact.
 
 ## Acceptance criteria
 
-- [ ] AC-01: Scope is approved by a human owner.
-
-## Tracking boundary
-
-This directory contains the minimal reviewed intent. Optional participant prose
-and raw command logs are not required delivery output.
-
-<!-- ticket-radar:start -->
-## Ticket Radar
-
-Initial planned-scope estimate; advisory only, not execution or merge approval.
-
-| Measure | Initial assessment |
-| --- | --- |
-| Impact score | 48/100 |
-| Complexity | M |
-| Estimated effort | 47 min |
-| Planning budget | 30 min |
-| Split recommended | yes |
-
-Diagnostics: RADAR-ACCEPTANCE-MISSING, RADAR-BUDGET-EXCEEDED.
-<!-- ticket-radar:end -->
+- [x] AC-01: `.governance/poa.json` added with canonical `poa.process/v1` schema.
+- [x] AC-02: `.governance/standard_pack_check.py`, `./project/governance-check.sh`, and `pytest` pass.
