@@ -101,6 +101,15 @@ class PresentationTests(unittest.TestCase):
         self.assertIn('> [!NOTE] Task telemetry missing', report)
         self.assertIn('11700 file transitions', report)
 
+    def test_history_markdown_warns_about_partial_window(self):
+        report = history_markdown([], coverage={
+            'store_status': 'available', 'coverage_status': 'partial', 'covered_ratio': 0.0458,
+            'history_start_iso': '2026-12-13T23:03:55+00:00', 'latest_observed_iso': '2026-12-13T23:37:27+00:00',
+            'window_hours': 12.0, 'total_events': 598, 'window_events': 598,
+        })
+        self.assertIn('> [!WARNING] Partial history: 4.6% of the 12.0h window', report)
+        self.assertIn('2026-12-13T23:03:55+00:00 to 2026-12-13T23:37:27+00:00', report)
+
     def test_history_markdown_rich_task_correlation(self):
         events = [{
             'observed': 100000.0,

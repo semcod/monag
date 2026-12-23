@@ -636,6 +636,9 @@ def main(argv=None):
                     lines = [
                         f"Store: {cov['store_status']}",
                         f"Coverage: {cov['coverage_status']}",
+                        f"Window covered: {cov['covered_ratio']:.1%} of {cov['window_hours']}h",
+                        f"History start: {cov['history_start_iso'] or 'none'}",
+                        f"History end: {cov['latest_observed_iso'] or 'none'}",
                         f"Fleet health established: {cov['fleet_health_established']}",
                         f"Activity: {cov['activity_status']}",
                         f"Task telemetry: {cov['task_telemetry_status']}",
@@ -659,7 +662,9 @@ def main(argv=None):
                         header.append(f"[UNAVAILABLE] Historical coverage unavailable for {cov['window_hours']}h window (store={cov['store_status']}, window_events={cov['window_events']}).")
                     elif cov['observation_gap']:
                         header.append(f"[WARNING] Observation gap detected: latest sample is {cov['last_sample_age_seconds']}s old (exceeds window of {cov['window_hours']}h).")
-                    elif cov['task_telemetry_status'] in ('missing', 'zero_tasks') and cov['total_events'] > 0:
+                    elif cov['coverage_status'] == 'partial':
+                        header.append(f"[WARNING] Partial history: {cov['covered_ratio']:.1%} of the {cov['window_hours']}h window ({cov['history_start_iso']} to {cov['latest_observed_iso']}).")
+                    if cov['coverage_available'] and cov['task_telemetry_status'] in ('missing', 'zero_tasks'):
                         header.append(f"[NOTE] Task telemetry {cov['task_telemetry_status']}: {cov['total_events']} events, 0 tasks recorded.")
                     lines = header + [event_line(e) for e in data]
                     print('\n'.join(lines) if lines else 'No recorded observations (coverage unavailable).')
