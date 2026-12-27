@@ -530,6 +530,8 @@ def registrations(path):
             current['branch'] = part[7:].removeprefix('refs/heads/')
         elif part == 'detached':
             current['branch'] = '(detached)'
+        elif part.startswith('locked '):
+            current['lock_reason'] = part[7:]
     if current:
         records.append(current)
     return records, error
@@ -632,7 +634,7 @@ def scan(root, depth=2, sort='backlog', priorities=None):
         priority_filter = sorted({normalize_priority(value) for value in priorities},
                                  key=lambda value: (-priority_rank(value), value))
     agent_rows, denied = processes(root, machine=True)
-    projects, errors, seen, groups = [], [], set(), []
+    projects, errors, seen, groups, quarantined = [], [], set(), [], {}
     with ThreadPoolExecutor(max_workers=8) as pool:
         candidates = roots(root, depth)
         for candidate, (records, error) in zip(candidates, pool.map(registrations, candidates)):
@@ -650,7 +652,11 @@ def scan(root, depth=2, sort='backlog', priorities=None):
             if not base:
                 # No known remote base: leave ahead/behind unknown, including primary.
                 base = ''
-            groups.append((primary, records, base.strip()))
+            # A worktree locked as "quarantine" was set aside on purpose: it is no work to resume.
+            active = records[:1] + [r for r in records[1:]
+                                    if not r.get('lock_reason', '').startswith('quarantine')]
+            quarantined[str(primary)] = len(records) - len(active)
+            groups.append((primary, active, base.strip()))
         assignments = checkout_agents([r['path'] for _, records, _ in groups for r in records], agent_rows)
         futures = [(primary, base, [pool.submit(inspect_checkout, r, primary, base, agent_rows, assignments) for r in records])
                    for primary, records, base in groups]
@@ -683,6 +689,7 @@ def scan(root, depth=2, sort='backlog', priorities=None):
                        'priority_filter': priority_filter,
                        'unfinished_checkouts': sum(r['unfinished'] for r in rows),
                        'changed_files': sum(r['changed_files'] for r in rows),
+                       'quarantined_checkouts': quarantined[str(primary)],
                        'comparison_base': base, 'remote_freshness': 'not fetched',
                        'fleet_metrics': fleet.metrics(rows)}
             projects.append(project)

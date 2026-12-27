@@ -1,0 +1,74 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-198",
+  "summary": "Leave quarantined worktrees out of resume",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-198/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/monag/resume.py",
+    "tests/test_resume.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "342b24ca333f51415c38cf366015d1cf70373a3b",
+    "targetBranch": "main",
+    "outcome": "monag resume leaves out worktrees locked with a quarantine reason and reports how many there are.",
+    "nonGoals": [
+      "Leaving out worktrees locked for another reason.",
+      "Changing the audit, doctor or prs commands."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxImplementationFiles": 5,
+      "maxAffectedComponents": 2,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 1
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Read the lock reason from git worktree list and skip linked worktrees whose reason starts with quarantine.",
+      "components": [
+        {
+          "name": "resume",
+          "paths": [
+            "src/monag/resume.py",
+            "tests/test_resume.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket commit."
+    },
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "pytest -q tests/test_resume.py"
+        ],
+        "evidence": "A quarantined worktree is only counted; one locked for another reason is still reported."
+      }
+    ],
+    "runtimeDependencies": []
+  }
+}

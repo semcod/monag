@@ -574,3 +574,15 @@ class ResumeTests(unittest.TestCase):
         context = export.resume_context(data)
         self.assertEqual(len(context), 1)
         self.assertEqual(context[0]['id'], 'ticket240')
+
+    def test_quarantined_worktrees_are_only_counted(self):
+        paths = {}
+        for name, reason in (('aside', 'quarantine 2026-12-27: kept copy'), ('kept', 'on a removable disk')):
+            paths[name] = self.repo.parent / name
+            self.git('worktree', 'add', '--detach', str(paths[name]))
+            (paths[name] / 'work.py').write_text('pass')
+            self.git('worktree', 'lock', '--reason', reason, str(paths[name]))
+        project = next(p for p in self.scan()['projects'] if p['path'] == str(self.repo))
+        self.assertEqual([c['path'] for c in project['checkouts']], [str(self.repo), str(paths['kept'])])
+        self.assertEqual(project['quarantined_checkouts'], 1)
+        self.assertEqual(project['unfinished_checkouts'], 1)
