@@ -54,3 +54,11 @@ def test_configured_queue_reports_actionable_evidence(monkeypatch, tmp_path, sta
 def test_valid_empty_queue_and_absent_optional_installation(monkeypatch, tmp_path):
     assert observe(monkeypatch, tmp_path, 200, PAGE) == []
     assert observe(monkeypatch, tmp_path, None, "refused", configured=False) == []
+
+
+def test_other_service_on_the_default_port_is_not_a_planfile_blocker(monkeypatch, tmp_path):
+    assert observe(monkeypatch, tmp_path, 404, "not found", configured=False) == []
+    [alert] = observe(monkeypatch, tmp_path, 404, "not found")
+    assert alert["detail"] == "http_404"
+    [alert] = observe(monkeypatch, tmp_path, 503, {"error": "ticket_index_stale"}, configured=False)
+    assert alert["detail"] == "ticket_index_stale"

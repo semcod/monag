@@ -98,6 +98,10 @@ def _discovery_failure(url: str, *, configured: bool, timeout: float) -> tuple[i
         return None, "invalid_discovery_url"
     if status is None:
         return (None, "discovery_unreachable") if configured else None
+    if status == 404 and not configured:
+        # Other local services use the default port too. One that does not know
+        # this route is not a Planfile, so there is nothing to report here.
+        return None
 
     data = body if isinstance(body, dict) else {}
     if status != 200 or data.get("error") == "ticket_index_stale":
