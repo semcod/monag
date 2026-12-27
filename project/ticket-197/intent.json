@@ -1,0 +1,74 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-197",
+  "summary": "Do not report a Planfile blocker when another service answers on the default port",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P2",
+    "origin": "regression"
+  },
+  "allowedPaths": [
+    "project/ticket-197/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/monag/autonomy_probes.py",
+    "tests/test_planfile_discovery_probe.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "be9eba7d3720b3e01784473e7c463818cf4ee22d",
+    "targetBranch": "main",
+    "outcome": "monag no longer reports a Planfile autonomy blocker when an unrelated service answers 404 on the unconfigured default port.",
+    "nonGoals": [
+      "Changing the default port.",
+      "Changing how a configured discovery URL is judged."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxImplementationFiles": 5,
+      "maxAffectedComponents": 2,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 1
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Treat 404 from the unconfigured default discovery URL as an absent optional installation.",
+      "components": [
+        {
+          "name": "autonomy-probes",
+          "paths": [
+            "src/monag/autonomy_probes.py",
+            "tests/test_planfile_discovery_probe.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket commit."
+    },
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "pytest -q tests/test_planfile_discovery_probe.py tests/test_monag_185_autonomy_triage_usage.py"
+        ],
+        "evidence": "A 404 from the unconfigured default port yields no blocker; a configured URL and a stale index still do."
+      }
+    ],
+    "runtimeDependencies": []
+  }
+}
