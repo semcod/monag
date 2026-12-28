@@ -37,8 +37,8 @@ monag = "monag.cli:main"
 where = ["src"]
 
 [tool.wellmanifest]
-standard = "0.20.162"
-revision = "8e6b51dc91a2ac7e1e771908e0fac5e12da0b9a0"
+standard = "0.20.187"
+revision = "e7895913f0be893087defc5517ccdee5f36a7b0f"
 gate = "project/governance-check.sh"
 
 [tool.pytest.ini_options]
