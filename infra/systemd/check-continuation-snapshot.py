@@ -73,7 +73,8 @@ def remember_queue_measurement(fact, path):
     except FileNotFoundError:
         previous = None
     if previous is None or datetime.fromisoformat(fact["occurred_at"]) > datetime.fromisoformat(previous["occurred_at"]):
-        write_private_json(path, fact)
+        # Reactor requires the native queue envelope even for a single probe.
+        write_private_json(path, dict(fact, _queue_recovery={"seen_at": fact["occurred_at"]}))
 
 
 def remember(fact, path, *, recovery_invocation=None, measurement_path=None):
