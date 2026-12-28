@@ -92,6 +92,8 @@ def test_private_measurement_is_fresh_while_the_published_fact_replays(monkeypat
     pending, pending_measurement = observe("third", (200, PAGE))
     confirmed, confirmed_measurement = observe("fourth", (200, PAGE))
 
+    for measured in (first_measurement, repeated_measurement, pending_measurement, confirmed_measurement):
+        assert measured.pop("_queue_recovery") == {"seen_at": measured["occurred_at"]}
     assert first == first_measurement == replayed == pending
     assert repeated_measurement["occurred_at"] > first["occurred_at"]
     assert repeated_measurement["source_event_id"].startswith("monag-queue-second-")
@@ -123,6 +125,6 @@ def test_older_success_does_not_confirm_a_newer_incident(tmp_path):
         return remember(fact, state, recovery_invocation=f"invocation-{second}", measurement_path=measurement)
     opened = write(10, "failure")
     assert write(9, "success") == opened
-    assert json.loads(measurement.read_bytes()) == opened
+    assert json.loads(measurement.read_bytes()) == dict(opened, _queue_recovery={"seen_at": opened["occurred_at"]})
     assert write(11, "success") == opened
     assert write(12, "success")["status"] == "success"
