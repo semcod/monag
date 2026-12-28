@@ -55,10 +55,33 @@ def confirm_queue_sample(fact, previous, progress, invocation):
     return fact, latest
 
 
-def remember(fact, path, *, recovery_invocation=None):
+def write_private_json(path, value):
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as tmp:
+        name = Path(tmp.name)
+        try:
+            json.dump(value, tmp)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+            name.replace(path)
+        finally:
+            name.unlink(missing_ok=True)
+
+
+def remember_queue_measurement(fact, path):
+    try:
+        previous = json.loads(path.read_bytes())
+    except FileNotFoundError:
+        previous = None
+    if previous is None or datetime.fromisoformat(fact["occurred_at"]) > datetime.fromisoformat(previous["occurred_at"]):
+        write_private_json(path, fact)
+
+
+def remember(fact, path, *, recovery_invocation=None, measurement_path=None):
     """Atomically retain the original event identity while the same evidence persists."""
     with path.with_suffix(path.suffix + ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        if measurement_path is not None:
+            remember_queue_measurement(fact, measurement_path)
         try:
             previous = json.loads(path.read_bytes())
         except FileNotFoundError:
@@ -77,15 +100,7 @@ def remember(fact, path, *, recovery_invocation=None):
             if previous_progress == progress:
                 return previous
         stored = dict(fact, _queue_recovery=progress) if progress is not None else fact
-        with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as tmp:
-            name = Path(tmp.name)
-            try:
-                json.dump(stored, tmp)
-                tmp.flush()
-                os.fsync(tmp.fileno())
-                name.replace(path)
-            finally:
-                name.unlink(missing_ok=True)
+        write_private_json(path, stored)
         return fact
 
 
@@ -122,11 +137,19 @@ def main():
     cli.add_argument("--target", required=True, help="Stable check target in this workspace")
     cli.add_argument("--max-age-seconds", type=int)
     cli.add_argument("--last-observation", type=Path, help="Private state file for replay of unchanged evidence")
+    cli.add_argument("--last-queue-measurement", type=Path,
+                     help="Private queue sample with its own time and invocation, before incident replay")
     cli.add_argument("--confirm-queue-recovery", action="store_true",
                      help="Keep an incident open until two independent queue checks succeed")
     args = cli.parse_args()
     if args.confirm_queue_recovery and (args.planfile_queue_url is None or args.last_observation is None):
         cli.error("--confirm-queue-recovery requires --planfile-queue-url and --last-observation")
+    if args.last_queue_measurement is not None:
+        if args.planfile_queue_url is None or args.last_observation is None:
+            cli.error("--last-queue-measurement requires --planfile-queue-url and --last-observation")
+        state = args.last_observation
+        if args.last_queue_measurement.resolve() in (state.resolve(), state.with_suffix(state.suffix + ".lock").resolve()):
+            cli.error("--last-queue-measurement must have its own path")
     if args.snapshot is not None:
         if args.root is None or args.max_age_seconds is None or args.max_age_seconds <= 0:
             cli.error("--snapshot requires --root and positive --max-age-seconds")
@@ -150,7 +173,9 @@ def main():
             "occurred_at": now.isoformat(), "source_event_id": f"{prefix}-{invocation}-{now.isoformat()}",
             "status": "success" if success else "failure", "summary": f"{label}: {reason}", "evidence": proof}
     if args.last_observation:
-        fact = remember(fact, args.last_observation, recovery_invocation=invocation if args.confirm_queue_recovery else None)
+        fact = remember(fact, args.last_observation,
+                        recovery_invocation=invocation if args.confirm_queue_recovery else None,
+                        measurement_path=args.last_queue_measurement)
     print(json.dumps(fact))
 
 
