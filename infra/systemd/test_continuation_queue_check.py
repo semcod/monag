@@ -13,9 +13,14 @@ PAGE = {"schema": "planfile.ticket-discovery/v1", "tickets": [],
         "scope": {"mode": "queue", "queue": "coding-agent", "state": "ready"}}
 
 
-def sample(monkeypatch, capsys, tmp_path, response, url=URL, *, confirm=False):
-    monkeypatch.setattr(sys, "argv", [str(SCRIPT), "--planfile-queue-url", url, "--target", "central-coding-ready",
-                                     "--last-observation", str(tmp_path / "ready.json")] + (["--confirm-queue-recovery"] if confirm else []))
+def sample(monkeypatch, capsys, tmp_path, response, url=URL, *, confirm=False, measurement=None):
+    args = [str(SCRIPT), "--planfile-queue-url", url, "--target", "central-coding-ready",
+            "--last-observation", str(tmp_path / "ready.json")]
+    if confirm:
+        args.append("--confirm-queue-recovery")
+    if measurement is not None:
+        args.extend(["--last-queue-measurement", str(measurement)])
+    monkeypatch.setattr(sys, "argv", args)
     with patch("monag.autonomy_probes._http_probe", return_value=response):
         runpy.run_path(str(SCRIPT), run_name="__main__")
     return json.loads(capsys.readouterr().out)
@@ -72,16 +77,52 @@ def test_flapping_queue_keeps_original_failure_until_two_independent_successes(m
 def test_healthy_start_is_visible_without_waiting_for_a_second_sample(monkeypatch, capsys, tmp_path):
     assert sample(monkeypatch, capsys, tmp_path, (200, PAGE), confirm=True)["status"] == "success"
 
+
+def test_private_measurement_is_fresh_while_the_published_fact_replays(monkeypatch, capsys, tmp_path):
+    measurement = tmp_path / "measurement.json"
+    failure = (503, {"detail": "ticket_index_stale", "private": "sensitive payload"})
+
+    def observe(invocation, response):
+        monkeypatch.setenv("INVOCATION_ID", invocation)
+        fact = sample(monkeypatch, capsys, tmp_path, response, confirm=True, measurement=measurement)
+        return fact, json.loads(measurement.read_bytes())
+
+    first, first_measurement = observe("first", failure)
+    replayed, repeated_measurement = observe("second", failure)
+    pending, pending_measurement = observe("third", (200, PAGE))
+    confirmed, confirmed_measurement = observe("fourth", (200, PAGE))
+
+    assert first == first_measurement == replayed == pending
+    assert repeated_measurement["occurred_at"] > first["occurred_at"]
+    assert repeated_measurement["source_event_id"].startswith("monag-queue-second-")
+    assert repeated_measurement["evidence"]["http_status"] == 503
+    assert pending_measurement["occurred_at"] > repeated_measurement["occurred_at"]
+    assert pending_measurement["evidence"]["http_status"] == 200
+    assert confirmed == confirmed_measurement
+    assert "sensitive payload" not in str(repeated_measurement)
+    assert measurement.stat().st_mode & 0o777 == 0o600
+
+
+def test_measurement_path_cannot_replace_the_incident_checkpoint(monkeypatch, capsys, tmp_path):
+    with pytest.raises(SystemExit) as error:
+        sample(monkeypatch, capsys, tmp_path, (200, PAGE), measurement=tmp_path / "ready.json")
+    assert error.value.code == 2
+    assert "must have its own path" in capsys.readouterr().err
+
+
 def test_older_success_does_not_confirm_a_newer_incident(tmp_path):
     remember = runpy.run_path(str(SCRIPT))["remember"]
     state = tmp_path / "ready.json"
+    measurement = tmp_path / "measurement.json"
+
     def write(second, outcome):
         at = f"2026-11-25T00:00:{second:02d}+00:00"
         fact = {"event_type": "check.fact", "repository": "semcod/planfile", "operation": "ops.planfile-queue",
                 "task_id": "ready", "failure_code": "queue-not-ready", "status": outcome,
                 "evidence": {"queue": "coding-agent"}, "occurred_at": at, "source_event_id": f"sample-{second}"}
-        return remember(fact, state, recovery_invocation=f"invocation-{second}")
+        return remember(fact, state, recovery_invocation=f"invocation-{second}", measurement_path=measurement)
     opened = write(10, "failure")
     assert write(9, "success") == opened
+    assert json.loads(measurement.read_bytes()) == opened
     assert write(11, "success") == opened
     assert write(12, "success")["status"] == "success"
