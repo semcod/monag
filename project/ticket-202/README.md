@@ -12,7 +12,7 @@
 workstream owned `errors/**`. The governance workstream now owns it, like in the current
 `wellmanifest/new-project` template.
 
-The catalog starts with two runbooks for the publication to Planfile. Four more follow in
+The catalog starts with one runbook, for invalid publication settings. More follow in
 a separate ticket because of the size limit.
 Requested by the owner on 2026-12-31 (PLF-39694).
 

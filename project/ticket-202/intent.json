@@ -13,7 +13,8 @@
     "TODO.md",
     "project/TICKETS.md",
     ".governance/manifest.json",
-    "errors/**"
+    "errors/**",
+    ".governance/standard-adoption.json"
   ],
   "forbiddenPaths": [
     "project/ticket-*/user-*.md"
@@ -45,7 +46,8 @@
         {
           "name": "governance-manifest",
           "paths": [
-            ".governance/manifest.json"
+            ".governance/manifest.json",
+            ".governance/standard-adoption.json"
           ]
         },
         {
