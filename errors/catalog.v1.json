@@ -5,7 +5,6 @@
   "errorsDirectory": "runbooks",
   "diagnosticCodes": [
     "MONAG-PUBLICATION-001",
-    "MONAG-PUBLICATION-002",
-    "MONAG-PUBLICATION-003"
+    "MONAG-PUBLICATION-002"
   ]
 }

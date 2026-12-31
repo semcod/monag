@@ -12,4 +12,3 @@ the table links the two. Findings about observed repositories are not errors of 
 | --- | --- | --- | --- |
 | [`MONAG-PUBLICATION-001`](runbooks/MONAG-PUBLICATION-001.md) | `publication_configuration_invalid` | `ERROR` | `CONFIGURATION` |
 | [`MONAG-PUBLICATION-002`](runbooks/MONAG-PUBLICATION-002.md) | `planfile_store_unverified` | `ERROR` | `DEPENDENCY` |
-| [`MONAG-PUBLICATION-003`](runbooks/MONAG-PUBLICATION-003.md) | `planfile_http_error`, `planfile_publication_unconfirmed` | `ERROR` | `TRANSPORT` |
