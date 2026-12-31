@@ -75,7 +75,8 @@
           "src/monag/__init__.py",
           ".gitattributes",
           "deployment.json",
-          ".cache"
+          ".cache",
+          "errors/**"
         ]
       },
       "infrastructure": {
