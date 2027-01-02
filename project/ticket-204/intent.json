@@ -1,0 +1,93 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-204",
+  "summary": "Read strategy tasks in planfile.yaml as templates",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-204/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/monag/resume.py",
+    "tests/test_planfile_strategy.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "c039c05c3869ea0794af79d628c241d53368f68f",
+    "targetBranch": "main",
+    "outcome": "A strategy in planfile.yaml no longer stops Willman intake for the whole repository.",
+    "nonGoals": [
+      "Turn strategy tasks into tickets",
+      "Change the planfile.yaml files of other repositories"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 2,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Recognise a strategy by its shape in the existing Planfile reader and report its templates as a warning.",
+      "components": [
+        {
+          "name": "resume",
+          "paths": [
+            "src/monag/resume.py"
+          ]
+        },
+        {
+          "name": "tests",
+          "paths": [
+            "tests/test_planfile_strategy.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "python3 -m pytest -q"
+        ],
+        "evidence": "Strategy tasks without an ID are reported as templates and do not block"
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "python3 -m pytest -q"
+        ],
+        "evidence": "A real ticket without a stable ID still blocks in tickets, in the sprint store and when only some tasks have an ID"
+      },
+      {
+        "criterion": "AC-03",
+        "commands": [
+          "python3 -m pytest -q"
+        ],
+        "evidence": "The recognition rule is written in strategy_templates and a file that does not match it stays blocking"
+      }
+    ]
+  }
+}

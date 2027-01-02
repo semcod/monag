@@ -89,6 +89,40 @@ class PlanfileDiagnostic(str):
         return obj
 
 
+# A strategy task is a template. Any of these fields means that a real ticket was recorded.
+TICKET_FIELDS = ('id', 'status', 'sync', 'external_id', 'execution', 'backend')
+
+
+def strategy_templates(file, data):
+    """Count the task templates of a Planfile strategy, or return 0 when the file is not one.
+
+    Planfile's strategy model gives its tasks no ID, so a missing ID is no defect there.
+    A file is a strategy only when all of this holds:
+
+    - it is `planfile.yaml` in the repository root, never a ticket store;
+    - it names itself and its goal, and its tasks are lists inside `sprints`;
+    - it has no `tickets`, and no task carries a field of a recorded ticket.
+
+    Anything else keeps its blocking diagnostic.
+    """
+    if file.name != 'planfile.yaml' or 'sprint' in data or 'tasks' in data:
+        return 0
+    if not all(isinstance(data.get(key), str) and data[key].strip() for key in ('name', 'goal')):
+        return 0
+    sprints = data.get('sprints')
+    if not isinstance(sprints, list) or not all(isinstance(sprint, dict) for sprint in sprints):
+        return 0
+    if any('tickets' in container for container in (data, *sprints)):
+        return 0
+    lists = [sprint.get('tasks', []) for sprint in sprints]
+    if not all(isinstance(tasks, list) for tasks in lists):
+        return 0
+    tasks = [task for tasks in lists for task in tasks]
+    if not all(isinstance(task, dict) and not any(field in task for field in TICKET_FIELDS) for task in tasks):
+        return 0
+    return len(tasks)
+
+
 def planfile(path):
     """Read supported active YAML sources, never projections or historical copies.
 
@@ -143,6 +177,14 @@ def planfile(path):
             data = _load_planfile_yaml_cached(str(file), st.st_mtime_ns)
             if not isinstance(data, dict):
                 raise ValueError('expected a mapping')
+            templates = strategy_templates(file, data)
+            if templates:
+                finding = f'strategy with {templates} task template(s), no tickets'
+                errors.append(PlanfileDiagnostic(
+                    f'{file}: {finding}', file=file, checkout=path, finding=finding,
+                    kind='strategy_templates',
+                ))
+                continue
             containers = [data]
             if isinstance(data.get('sprint'), dict):
                 containers.append(data['sprint'])
@@ -334,6 +376,7 @@ def classify_diagnostics(failures, canonical, stale, primary, rows=None):
     Historical diagnostics (warnings):
       - Validation findings on unchanged inherited copies or historical snapshots
         that were excluded as noncanonical snapshots in favor of a valid canonical ticket.
+      - Task templates of a strategy file, which are not tickets (see `strategy_templates`).
     """
     canonical_errors, historical_diagnostics = [], []
     rows = rows or []
@@ -360,6 +403,10 @@ def classify_diagnostics(failures, canonical, stale, primary, rows=None):
     for item in failures:
         d = _parse_diagnostic(item, rows, primary)
         ticket_id = d.ticket_id
+
+        if d.kind == 'strategy_templates':
+            historical_diagnostics.append(d)
+            continue
 
         # Missing history owner and index failures always remain blocking
         if d.kind in ('missing_history_owner', 'locator_error') or 'canonical history owner unavailable' in str(d):
